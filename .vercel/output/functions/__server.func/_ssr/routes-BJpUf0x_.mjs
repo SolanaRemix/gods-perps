@@ -7,7 +7,7 @@ import { a as hasGateSessionMarker } from "./server-DqH2RxgB.mjs";
 import { n as authMiddleware, t as JUPITER_STATUS } from "./production-Dqi4eV-7.mjs";
 import { a as getServerFnById, i as TSS_SERVER_FUNCTION, r as createServerFn } from "./ssr.mjs";
 import { t as Mark } from "./mark-VqsFe7N5.mjs";
-// node_modules/.nitro/vite/services/ssr/assets/routes-l9X3xCjs.js
+// node_modules/.nitro/vite/services/ssr/assets/routes-BJpUf0x_.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 /**
@@ -467,7 +467,7 @@ function planOrder(analysis, market, side, book, settings, marks, mode) {
 	const stopDistPct = clamp(1.6 * analysis.atr / Math.max(mark, 1e-9), .006, .05);
 	if (.0016 > stopDistPct * .5) reasons.push("fees and slippage would eat the stop");
 	let notional = equity * (settings.riskPerTradePct / 100) / stopDistPct;
-	let leverage = clamp(settings.maxLeverage, 1.1, settings.maxLeverage);
+	const leverage = clamp(settings.maxLeverage, 1.1, settings.maxLeverage);
 	let collateral = notional / leverage;
 	const collar = equity * (settings.maxCollateralPct / 100);
 	if (collateral > collar) {

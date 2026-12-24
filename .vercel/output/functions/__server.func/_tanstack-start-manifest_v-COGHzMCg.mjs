@@ -1,7 +1,7 @@
-// node_modules/.nitro/vite/services/ssr/assets/_tanstack-start-manifest_v-Ce79bdZ4.js
+// node_modules/.nitro/vite/services/ssr/assets/_tanstack-start-manifest_v-COGHzMCg.js
 var tsrStartManifest = () => ({ routes: {
 	__root__: {
-		filePath: "/workspace/src/routes/__root.tsx",
+		filePath: "/home/runner/work/gods-perps/gods-perps/src/routes/__root.tsx",
 		children: [
 			"/",
 			"/login",
@@ -15,7 +15,7 @@ var tsrStartManifest = () => ({ routes: {
 		} }]
 	},
 	"/": {
-		filePath: "/workspace/src/routes/index.tsx",
+		filePath: "/home/runner/work/gods-perps/gods-perps/src/routes/index.tsx",
 		children: void 0,
 		preloads: [
 			"/assets/routes-D_ddOWTL.js",
@@ -24,7 +24,7 @@ var tsrStartManifest = () => ({ routes: {
 		]
 	},
 	"/login": {
-		filePath: "/workspace/src/routes/login.tsx",
+		filePath: "/home/runner/work/gods-perps/gods-perps/src/routes/login.tsx",
 		children: void 0,
 		preloads: [
 			"/assets/login-DPU0qoAf.js",

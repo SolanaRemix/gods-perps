@@ -3,7 +3,7 @@ import { a as createRouter, c as createFileRoute, d as useRouter, f as require_j
 import { At as number, Ft as union, Ot as literal, Pt as string, jt as object } from "../_libs/@better-auth/core+[...].mjs";
 import { n as TriangleAlert } from "../_libs/lucide-react.mjs";
 import { n as auth } from "./server-DqH2RxgB.mjs";
-// node_modules/.nitro/vite/services/ssr/assets/router-Djt5QFa_.js
+// node_modules/.nitro/vite/services/ssr/assets/router-s_1oU6MO.js
 var import_jsx_runtime = require_jsx_runtime();
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var FALLBACK_MESSAGE = "An unexpected error occurred. Try reloading the page.";
@@ -384,7 +384,7 @@ var Route$3 = createRootRoute({
 		})]
 	})
 });
-var $$splitComponentImporter$1 = () => import("./routes-l9X3xCjs.mjs");
+var $$splitComponentImporter$1 = () => import("./routes-BJpUf0x_.mjs");
 var Route$2 = createFileRoute("/")({ component: lazyRouteComponent($$splitComponentImporter$1, "component") });
 var $$splitComponentImporter = () => import("./login-C4AQsqpD.mjs");
 var Route$1 = createFileRoute("/login")({ component: lazyRouteComponent($$splitComponentImporter, "component") });
