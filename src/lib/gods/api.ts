@@ -1,0 +1,239 @@
+import { createServerFn } from "@tanstack/react-start";
+import { authMiddleware } from "@/lib/auth/middleware";
+import type { Candle, Feed, MarketId } from "./engine";
+
+type Spec = { market: MarketId; coinbase: string; kraken: string; okx: string };
+
+const SPECS: Spec[] = [
+  { market: "SOL", coinbase: "SOL-USD", kraken: "SOLUSD", okx: "SOL-USDT-SWAP" },
+  { market: "BTC", coinbase: "BTC-USD", kraken: "XBTUSD", okx: "BTC-USDT-SWAP" },
+  { market: "ETH", coinbase: "ETH-USD", kraken: "ETHUSD", okx: "ETH-USDT-SWAP" },
+];
+
+type Bundle = { markets: Feed[]; note: string; fetchedAt: number };
+
+let cache: { at: number; data: Bundle } | null = null;
+
+async function getJson(url: string): Promise<unknown> {
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(8000),
+    headers: { accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+function fromCoinbase(raw: unknown): Candle[] | null {
+  if (!Array.isArray(raw)) return null;
+  const candles: Candle[] = [];
+  for (const row of raw) {
+    if (!Array.isArray(row) || row.length < 6) continue;
+    const time = Number(row[0]);
+    const low = Number(row[1]);
+    const high = Number(row[2]);
+    const open = Number(row[3]);
+    const close = Number(row[4]);
+    const volume = Number(row[5]);
+    if (![time, low, high, open, close].every(Number.isFinite)) continue;
+    candles.push({
+      t: time < 1e12 ? time * 1000 : time,
+      o: open,
+      h: high,
+      l: low,
+      c: close,
+      v: Number.isFinite(volume) ? volume : 0,
+    });
+  }
+  candles.sort((a, b) => a.t - b.t);
+  return candles.length >= 60 ? candles.slice(-200) : null;
+}
+
+function fromKraken(raw: unknown): Candle[] | null {
+  if (!raw || typeof raw !== "object") return null;
+  const result = (raw as { result?: Record<string, unknown> }).result;
+  if (!result) return null;
+  const rows = Object.values(result).find((value) => Array.isArray(value));
+  if (!Array.isArray(rows)) return null;
+  const candles: Candle[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length < 7) continue;
+    const time = Number(row[0]);
+    const open = Number(row[1]);
+    const high = Number(row[2]);
+    const low = Number(row[3]);
+    const close = Number(row[4]);
+    const volume = Number(row[6]);
+    if (![time, open, high, low, close].every(Number.isFinite)) continue;
+    candles.push({
+      t: time < 1e12 ? time * 1000 : time,
+      o: open,
+      h: high,
+      l: low,
+      c: close,
+      v: Number.isFinite(volume) ? volume : 0,
+    });
+  }
+  candles.sort((a, b) => a.t - b.t);
+  return candles.length >= 60 ? candles.slice(-200) : null;
+}
+
+async function loadCandles(spec: Spec): Promise<{ candles: Candle[]; source: string }> {
+  try {
+    const raw = await getJson(
+      `https://api.exchange.coinbase.com/products/${spec.coinbase}/candles?granularity=900`,
+    );
+    const candles = fromCoinbase(raw);
+    if (candles) return { candles, source: "Coinbase spot 15m" };
+  } catch {
+    // fall through
+  }
+  const raw = await getJson(`https://api.kraken.com/0/public/OHLC?pair=${spec.kraken}&interval=15`);
+  const candles = fromKraken(raw);
+  if (!candles) throw new Error("candle feed unavailable");
+  return { candles, source: "Kraken spot 15m" };
+}
+
+async function loadFunding(spec: Spec): Promise<{ rate: number | null; source: string }> {
+  try {
+    const raw = await getJson(`https://www.okx.com/api/v5/public/funding-rate?instId=${spec.okx}`);
+    const rate = Number((raw as { data?: { fundingRate?: string }[] }).data?.[0]?.fundingRate);
+    if (Number.isFinite(rate)) return { rate, source: "OKX USDT-perp funding proxy" };
+  } catch {
+    // unavailable
+  }
+  return { rate: null, source: "funding proxy unavailable" };
+}
+
+async function loadOne(spec: Spec, now: number): Promise<Feed> {
+  try {
+    const [{ candles, source }, funding] = await Promise.all([loadCandles(spec), loadFunding(spec)]);
+    const mark = candles[candles.length - 1]?.c ?? null;
+    return {
+      market: spec.market,
+      candles,
+      mark,
+      fundingRate: funding.rate,
+      fetchedAt: now,
+      source,
+      fundingSource: funding.source,
+      error: null,
+    };
+  } catch (error) {
+    return {
+      market: spec.market,
+      candles: [],
+      mark: null,
+      fundingRate: null,
+      fetchedAt: now,
+      source: "unavailable",
+      fundingSource: "unavailable",
+      error: error instanceof Error ? error.message : "feed failed",
+    };
+  }
+}
+
+export const loadMarkets = createServerFn({ method: "POST" }).handler(async (): Promise<Bundle> => {
+  const now = Date.now();
+  if (cache && now - cache.at < 20_000) return cache.data;
+  const markets = await Promise.all(SPECS.map((spec) => loadOne(spec, now)));
+  const data: Bundle = {
+    markets,
+    fetchedAt: now,
+    note: "Spot candles are a research feed. They are not Jupiter oracle prices, and the funding figure is not Jupiter borrow.",
+  };
+  cache = { at: now, data };
+  return data;
+});
+
+const lastAi = new Map<string, number>();
+
+export const interpretDesk = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: { snapshot: string }) => {
+    if (!input || typeof input.snapshot !== "string" || input.snapshot.length < 20 || input.snapshot.length > 6000) {
+      throw new Error("Snapshot rejected");
+    }
+    return { snapshot: input.snapshot };
+  })
+  .handler(async ({ data, context }) => {
+    const apiKey = process.env.XAI_API_KEY;
+    if (!apiKey) return { ok: false as const, error: "AI read is unavailable in this environment." };
+    const prev = lastAi.get(context.userId) ?? 0;
+    if (Date.now() - prev < 20_000) {
+      return { ok: false as const, error: "Wait a few seconds before another read." };
+    }
+    lastAi.set(context.userId, Date.now());
+    const res = await fetch("https://api.x.ai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: "grok-4.5",
+        max_tokens: 280,
+        temperature: 0.2,
+        messages: [
+          {
+            role: "system",
+            content:
+              "You interpret a paper trading desk. You cannot place trades, size risk, or authorize signatures. The deterministic risk engine is the only permission layer. Under 120 words. No profit promises. Mention that prices are not the Jupiter oracle. If the score is inside the no-trade band, say no trade.",
+          },
+          { role: "user", content: data.snapshot },
+        ],
+      }),
+    });
+    if (!res.ok) return { ok: false as const, error: `AI read failed (${res.status}).` };
+    const body = (await res.json()) as {
+      choices?: { message?: { content?: unknown } }[];
+    };
+    const content = body.choices?.[0]?.message?.content;
+    const text =
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content.map((part) => (typeof part === "string" ? part : "")).join("")
+          : "";
+    if (!text.trim()) return { ok: false as const, error: "AI read came back empty." };
+    return { ok: true as const, text: text.trim() };
+  });
+
+type CloudRow = { book: string; settings: string; journal: string; updated_at: string };
+
+function asPayload(input: { book: string; settings: string; journal: string }) {
+  if (!input || typeof input.book !== "string" || typeof input.settings !== "string" || typeof input.journal !== "string") {
+    throw new Error("Book payload rejected");
+  }
+  if (input.book.length > 120_000 || input.settings.length > 8_000 || input.journal.length > 120_000) {
+    throw new Error("Book payload is too large");
+  }
+  JSON.parse(input.book);
+  JSON.parse(input.settings);
+  JSON.parse(input.journal);
+  return input;
+}
+
+export const pushCloudBook = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator(asPayload)
+  .handler(async ({ data, context }) => {
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    await sql`insert into gods_cloud (user_id, book, settings, journal, updated_at)
+      values (${context.userId}, ${data.book}, ${data.settings}, ${data.journal}, now())
+      on conflict (user_id) do update
+      set book = excluded.book, settings = excluded.settings, journal = excluded.journal, updated_at = now()`;
+    return { ok: true as const };
+  });
+
+export const pullCloudBook = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    const rows = await sql<CloudRow>`select book, settings, journal, updated_at::text as updated_at
+      from gods_cloud where user_id = ${context.userId}`;
+    const row = rows[0];
+    if (!row) return { ok: true as const, empty: true as const };
+    return { ok: true as const, empty: false as const, book: row.book, settings: row.settings, journal: row.journal, updatedAt: String(row.updated_at) };
+  });

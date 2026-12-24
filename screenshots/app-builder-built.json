@@ -1,0 +1,38 @@
+{
+  "url": "http://127.0.0.1:8081/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "GODS Jupiter Perps",
+      "hasCanvas": false,
+      "bodyTextLen": 752,
+      "bodyTextHash": "05d2970d652908034730d5fd57a527061f7ee3ffd048349c6d30ba3a33b4e743",
+      "bodyTextPrefix": "GODS Jupiter Perps · paper Home Trade Auto Signal Positions Perf",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "GODS Jupiter Perps",
+      "hasCanvas": false,
+      "bodyTextLen": 664,
+      "bodyTextHash": "7ab351ff6bd104f7315fa28fd813c5a3ca0d58ee80f97fbb2854d1d9dbaff9a9",
+      "bodyTextPrefix": "GODS Jupiter Paper Balanced Mainnet locked Disarmed · Session of",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-built.json",
+  "divergesFromBaseline": false,
+  "baselineReasons": []
+}
