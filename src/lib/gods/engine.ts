@@ -222,16 +222,16 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const ASSUMPTIONS = {
   prices:
-    "15-minute candles from Coinbase spot (Kraken if Coinbase fails). This is not the Jupiter perps oracle.",
+    "15-minute candles from Coinbase, checked against Kraken when both respond. This is not the Jupiter perps oracle.",
   funding:
     "Funding is the OKX USDT-perp 8-hour rate, used only as a holding-cost proxy. It is not Jupiter borrow interest.",
   fees: `Paper fills assume ${OPEN_FEE_BPS} bps open, ${CLOSE_FEE_BPS} bps close, and ${SLIP_BPS} bps slippage. Not a live Jupiter schedule.`,
   slots:
-    "Jupiter's position account model is documented as nine slots per wallet, covering SOL, ETH, and BTC long and short. This desk allows one open paper position by default and never promises those nine live slots.",
+    "Jupiter user docs (2026-12-21) say six positions, one per SOL, ETH, and BTC side. An official agent skill says nine. This desk has not read a position account and allows one paper position by default.",
   session:
     "A paper session lasts 12 hours in this browser, then new entries stop. Stops can still run. There is no unattended cloud worker and no mainnet signer.",
   layers:
-    "Jupiter's published Perps API is marked 0.0.1. This build does not call it. A paper fill is not proof a transaction landed.",
+    "Jupiter's current developer docs say the Perps REST API is unfinished and has no endpoints. This build does not call it and does not submit an on-chain instruction.",
 };
 
 export function clamp(n: number, lo: number, hi: number): number {

@@ -37,6 +37,7 @@ import {
   sessionActive,
 } from "@/lib/gods/engine";
 import { bps, money, px, signedPct, tone } from "@/lib/gods/format";
+import { JUPITER_STATUS } from "@/lib/gods/production";
 import {
   acknowledgeEmergency,
   acceptanceSummary,
@@ -52,6 +53,7 @@ import {
   resetBook,
   resetPeak,
   revokePaperSession,
+  recordLiveRefusal,
   runArmedTick,
   runDeskProbes,
   runLab,
@@ -512,9 +514,14 @@ export function Desk() {
                 </ol>
               </Card>
               <Card>
-                <Eyebrow>Two Jupiter layers</Eyebrow>
-                <p className="mt-2 text-sm">Quotes would come from the Perps API. Wallet and position truth would be read from chain. Neither layer is connected.</p>
-                <p className="mt-2 text-xs text-mute">{ASSUMPTIONS.layers}</p>
+                <Eyebrow>Jupiter integration</Eyebrow>
+                <p className="mt-2 text-sm">{JUPITER_STATUS.evidence}</p>
+                <p className="mt-2 text-xs text-mute">{JUPITER_STATUS.slots}</p>
+                <p className="mt-2 text-xs text-mute">{JUPITER_STATUS.workerNote}</p>
+                <button type="button" className={`${danger} mt-4 w-full`} onClick={() => void recordLiveRefusal()}>
+                  Request a live order
+                </button>
+                <p className="mt-2 text-xs text-mute">That request is refused and, if you are signed in, written to the account audit. It does not build a transaction.</p>
               </Card>
               <ul className="space-y-2">
                 {SERVICES.map((service) => (

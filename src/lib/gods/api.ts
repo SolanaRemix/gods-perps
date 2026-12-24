@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import type { Candle, Feed, MarketId } from "./engine";
+import { pricesDisagree, liveExecutionDecision, resolveEnvironment } from "./production";
 
 type Spec = { market: MarketId; coinbase: string; kraken: string; okx: string };
 
@@ -77,20 +78,30 @@ function fromKraken(raw: unknown): Candle[] | null {
   return candles.length >= 60 ? candles.slice(-200) : null;
 }
 
-async function loadCandles(spec: Spec): Promise<{ candles: Candle[]; source: string }> {
-  try {
-    const raw = await getJson(
-      `https://api.exchange.coinbase.com/products/${spec.coinbase}/candles?granularity=900`,
-    );
-    const candles = fromCoinbase(raw);
-    if (candles) return { candles, source: "Coinbase spot 15m" };
-  } catch {
-    // fall through
+async function loadCandles(spec: Spec): Promise<{ candles: Candle[]; source: string; disagree: string | null }> {
+  const [coinbase, kraken] = await Promise.all([
+    getJson(`https://api.exchange.coinbase.com/products/${spec.coinbase}/candles?granularity=900`)
+      .then(fromCoinbase)
+      .catch(() => null),
+    getJson(`https://api.kraken.com/0/public/OHLC?pair=${spec.kraken}&interval=15`)
+      .then(fromKraken)
+      .catch(() => null),
+  ]);
+  if (coinbase && kraken) {
+    const left = coinbase[coinbase.length - 1]?.c ?? 0;
+    const right = kraken[kraken.length - 1]?.c ?? 0;
+    if (pricesDisagree(left, right)) {
+      return {
+        candles: coinbase,
+        source: "Coinbase and Kraken",
+        disagree: `Coinbase ${left} and Kraken ${right} differ by more than 1.5%. Entries stay closed.`,
+      };
+    }
+    return { candles: coinbase, source: "Coinbase spot 15m, Kraken agrees", disagree: null };
   }
-  const raw = await getJson(`https://api.kraken.com/0/public/OHLC?pair=${spec.kraken}&interval=15`);
-  const candles = fromKraken(raw);
-  if (!candles) throw new Error("candle feed unavailable");
-  return { candles, source: "Kraken spot 15m" };
+  if (coinbase) return { candles: coinbase, source: "Coinbase spot 15m", disagree: null };
+  if (kraken) return { candles: kraken, source: "Kraken spot 15m", disagree: null };
+  throw new Error("candle feed unavailable");
 }
 
 async function loadFunding(spec: Spec): Promise<{ rate: number | null; source: string }> {
@@ -106,7 +117,7 @@ async function loadFunding(spec: Spec): Promise<{ rate: number | null; source: s
 
 async function loadOne(spec: Spec, now: number): Promise<Feed> {
   try {
-    const [{ candles, source }, funding] = await Promise.all([loadCandles(spec), loadFunding(spec)]);
+    const [{ candles, source, disagree }, funding] = await Promise.all([loadCandles(spec), loadFunding(spec)]);
     const mark = candles[candles.length - 1]?.c ?? null;
     return {
       market: spec.market,
@@ -116,7 +127,7 @@ async function loadOne(spec: Spec, now: number): Promise<Feed> {
       fetchedAt: now,
       source,
       fundingSource: funding.source,
-      error: null,
+      error: disagree,
     };
   } catch (error) {
     return {
@@ -139,7 +150,7 @@ export const loadMarkets = createServerFn({ method: "POST" }).handler(async (): 
   const data: Bundle = {
     markets,
     fetchedAt: now,
-    note: "Spot candles are a research feed. They are not Jupiter oracle prices, and the funding figure is not Jupiter borrow.",
+    note: "Spot candles are a research feed. A second venue is compared when both answer. They are not Jupiter oracle prices.",
   };
   cache = { at: now, data };
   return data;
@@ -236,4 +247,40 @@ export const pullCloudBook = createServerFn({ method: "POST" })
     const row = rows[0];
     if (!row) return { ok: true as const, empty: true as const };
     return { ok: true as const, empty: false as const, book: row.book, settings: row.settings, journal: row.journal, updatedAt: String(row.updated_at) };
+  });
+
+export const refuseLiveTrade = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: { environment?: string; idempotencyKey?: string }) => {
+    const key = input?.idempotencyKey;
+    if (typeof key !== "string" || key.length < 8 || key.length > 80) throw new Error("Idempotency key rejected");
+    return { environment: typeof input.environment === "string" ? input.environment.slice(0, 32) : "MAINNET", idempotencyKey: key };
+  })
+  .handler(async ({ data, context }) => {
+    const resolved = resolveEnvironment(data.environment);
+    const decision = liveExecutionDecision({
+      environment: data.environment,
+      signerReady: false,
+      ownerApproved: false,
+    });
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    const reason = decision.reasons.join(" ");
+    const jobId = `job-${context.userId.slice(0, 16)}-${data.idempotencyKey}`.slice(0, 160);
+    await sql`insert into gods_execution_jobs (id, user_id, environment, idempotency_key, status, reason)
+      values (${jobId}, ${context.userId}, ${"PAPER"}, ${data.idempotencyKey}, ${"BLOCKED"}, ${reason})
+      on conflict (user_id, idempotency_key) do update set reason = gods_execution_jobs.reason`;
+    await sql`insert into gods_audit_events (id, user_id, environment, kind, detail)
+      values (${`audit-${jobId}`}, ${context.userId}, ${"PAPER"}, ${"LIVE_REFUSED"}, ${reason})
+      on conflict (id) do nothing`;
+    await sql`insert into gods_risk_assessments (id, user_id, environment, verdict, detail)
+      values (${`risk-${jobId}`}, ${context.userId}, ${"PAPER"}, ${"REJECTED"}, ${reason})
+      on conflict (id) do nothing`;
+    return {
+      ok: false as const,
+      status: decision.status,
+      environment: resolved.environment,
+      ignored: resolved.refused,
+      reasons: decision.reasons,
+    };
   });

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { interpretDesk, loadMarkets, pullCloudBook, pushCloudBook } from "./api";
+import { interpretDesk, loadMarkets, pullCloudBook, pushCloudBook, refuseLiveTrade } from "./api";
 import {
   ACCEPTANCE,
   SESSION_MS,
@@ -536,6 +536,28 @@ export async function askInterpreter() {
     commit({ ...state, brief: result.text, banner: null });
   } catch {
     commit({ ...state, banner: "AI read needs an account session, and it still cannot place a trade." });
+  }
+}
+
+export async function recordLiveRefusal() {
+  if (!cloudOn) {
+    commit({
+      ...state,
+      banner: "Live execution is blocked. Sign in if you want that refusal written to the account audit.",
+    });
+    return;
+  }
+  try {
+    const result = await refuseLiveTrade({
+      data: { environment: "MAINNET", idempotencyKey: `block-${Date.now().toString(36)}` },
+    });
+    commit({
+      ...state,
+      banner: "Live order refused. No transaction was built or signed.",
+      cloudNote: result.reasons[0] ?? "Blocked.",
+    });
+  } catch {
+    commit({ ...state, banner: "The audit write failed. Live execution is still blocked." });
   }
 }
 
