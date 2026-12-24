@@ -6,7 +6,7 @@ Live URL named by the owner: https://gods-perps.grok.me. This audit did not prov
 
 | ID | Severity | Status | Evidence | Required |
 | --- | --- | --- | --- | --- |
-| GAP-01 | Critical | BLOCKED | Jupiter developer docs and skill commit `b4832c9` say the Perps REST API has no endpoints. No program id is pinned in source. | Verified IDL, program id, and a read of a real position account before any instruction is built. |
+| GAP-01 | Critical | BLOCKED | HTTP docs are OpenAPI 0.0.1 and some GET routes answer. Write routes were not called. Program `PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu` is an executable upgradeable account. No IDL or position read-back is in source. | Instruction build, simulation, submit, confirm, and position read-back before any live order. |
 | GAP-02 | Critical | BLOCKED | No KMS, HSM, or audited session-key signer exists. `liveExecutionDecision` in `src/lib/gods/production.ts` always returns `allow: false`. | Owner-approved delegated signer. Do not ship a custom wallet program. |
 | GAP-03 | Critical | BLOCKED | No official Perps test deployment was identified. `resolveEnvironment` ignores `TEST` and `MAINNET`. | A documented Jupiter test target, or keep TEST locked. |
 | GAP-04 | High | BLOCKED | Scanning is a browser interval in `src/components/gods/desk.tsx`. Vercel request handlers cannot stay alive as a 24/7 worker. | A separate worker process with leases. The lease helper is tested; no process is running. |

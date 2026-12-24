@@ -231,7 +231,7 @@ export const ASSUMPTIONS = {
   session:
     "A paper session lasts 12 hours in this browser, then new entries stop. Stops can still run. There is no unattended cloud worker and no mainnet signer.",
   layers:
-    "Jupiter's current developer docs say the Perps REST API is unfinished and has no endpoints. This build does not call it and does not submit an on-chain instruction.",
+    "The Perps HTTP API is published as OpenAPI 0.0.1. This build does not call its write routes and does not submit an on-chain instruction.",
 };
 
 export function clamp(n: number, lo: number, hi: number): number {
@@ -344,12 +344,6 @@ export function vwap(candles: Candle[]): number | null {
   }
   if (vol <= 0) return null;
   return pv / vol;
-}
-
-function signOf(n: number): -1 | 0 | 1 {
-  if (n > 0.15) return 1;
-  if (n < -0.15) return -1;
-  return 0;
 }
 
 export function feedStale(feed: Feed | undefined, now: number): string | null {
@@ -605,7 +599,7 @@ export function planOrder(
 
   const targetRisk = equity * (settings.riskPerTradePct / 100);
   let notional = targetRisk / stopDistPct;
-  let leverage = clamp(settings.maxLeverage, 1.1, settings.maxLeverage);
+  const leverage = clamp(settings.maxLeverage, 1.1, settings.maxLeverage);
   let collateral = notional / leverage;
   const collar = equity * (settings.maxCollateralPct / 100);
   if (collateral > collar) {
@@ -1384,7 +1378,7 @@ export function runProbes(now = 1_700_000_000_000 + 96 * BAR_MS): Probe[] {
   });
 
   const settings = clampSettings(DEFAULT_SETTINGS);
-  let book = emptyBook(now);
+  const book = emptyBook(now);
   const first = tick({
     book,
     phase: "SCANNING",

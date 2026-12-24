@@ -1,13 +1,38 @@
 # Jupiter integration
 
-Status: BLOCKED.
+Status: BLOCKED for execution. Read-only HTTP responses were observed. No trade was sent.
 
-Current official position, checked 2026-12-24:
+Checked 2026-12-24 from this workspace, with no API key and no signed transaction.
 
-- Developer docs: the Perps API is a work in progress. Account pages exist for Pool, Custody, Position, and PositionRequest. They are not a transaction API.
-- Jupiter agent skill commit `b4832c934713009126c1c42d8d20f6e914e2c945`: "No REST endpoints yet. Interact on-chain via Anchor IDL." Community reference: `julianfssen/jupiter-perps-anchor-idl-parsing`.
-- User docs updated 2026-12-21: SOL, ETH, and BTC JLP markets. USDC collateral for shorts and for beta markets. Long JLP collateral is the traded asset. Up to six positions, one per market and side. Minimum collateral $10. Maximum protocol leverage is far above this desk.
+## HTTP API
 
-This repository does not hardcode a program id. A widely repeated id was not re-read from a current Jupiter page in this change, so it is not pinned.
+- Docs page: https://perps-api.jup.ag/v2/docs
+- Spec title on that page: Jupiter Perpetuals API Specification (0.0.1).
+- The HTML does not contain the words "work in progress" or a rate-limit section.
+- `serializedTxBase64` appears in the docs HTML. A serialized transaction is not an opened position.
+- `PortfolioPnl` appears on the wallet PnL docs. Trade routes did not print an auth scheme.
+- `GET /v2/openapi.json` returned 404. The error text points at https://perps-api.jup.ag/v1/docs, which is also marked 0.0.1.
 
-`refuseLiveTrade` records a blocked job. It does not build, simulate, or submit a transaction. An API success is not used, because no execution API is called.
+Observed GET results, no request body:
+
+| Request | Result |
+| --- | --- |
+| `GET /v2/market-stats` | 400 `Required at "mint"` |
+| `GET /v2/market-stats?mint=So11111111111111111111111111111111111111112` | 200, field `price` present |
+| `GET /v2/pool-info` | 400 `Required at "mint"` |
+| `GET /v2/jlp-info` | 200, six custody rows named SOL, ETH, WBTC, USDC, USDT, JUPUSD |
+| `GET /v2/positions` | 400 `Required at "walletAddress"` |
+
+No `POST /positions/increase`, `/positions/decrease`, `/positions/close-all`, `/tpsl`, or `/transaction/execute` was called. Production support, authentication, and rate limits are not established. Cluster was not selected by a parameter on these reads, so these responses are not a chain reconciliation.
+
+## Program account
+
+Jupiter's program table at https://dev.jup.ag/get-started/overview lists Jupiter Perpetuals as `PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu`.
+
+`getAccountInfo` on `https://api.mainnet-beta.solana.com` returned `executable: true`, owner `BPFLoaderUpgradeab1e11111111111111111111111`, space 36. That shows an upgradeable program account. It does not show the upgrade authority, the IDL, a position PDA, or a confirmed trade.
+
+This repository still does not hardcode that address into a transaction builder.
+
+`refuseLiveTrade` records a blocked job. It does not build, simulate, or submit a transaction.
+
+Account model pages (Pool, Custody, Position, PositionRequest) remain documentation, not an adapter. Position-account docs describe nine slot combinations. User docs updated 2026-12-21 describe six. Neither count was read from a position account here.

@@ -8,7 +8,7 @@ export const JUPITER_STATUS = {
   signer: "BLOCKED" as const,
   worker: "BLOCKED" as const,
   evidence:
-    "Jupiter's developer docs and the official integrating-jupiter skill (commit b4832c9) say the Perps REST API is work in progress and has no endpoints. Integration is on-chain through an Anchor IDL. This build has not verified a current program id, PDA derivation, or instruction discriminator, so it does not build or submit a transaction.",
+    "Perps HTTP docs are OpenAPI 0.0.1. On 2026-12-24, GET /v2/jlp-info returned 200 and GET /v2/market-stats required a mint. No write route was called. Jupiter publishes program PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu and that mainnet account is executable. This build does not pin an IDL, derive a position, or submit a transaction.",
   slots:
     "User docs updated 2026-12-21 say six JLP positions, one per SOL, ETH, and BTC side. The same vendor's agent skill says nine slots. Neither count was read from a position account here.",
   workerNote:
