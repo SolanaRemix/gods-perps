@@ -36,3 +36,15 @@ This repository still does not hardcode that address into a transaction builder.
 `refuseLiveTrade` records a blocked job. It does not build, simulate, or submit a transaction.
 
 Account model pages (Pool, Custody, Position, PositionRequest) remain documentation, not an adapter. Position-account docs describe nine slot combinations. User docs updated 2026-12-21 describe six. Neither count was read from a position account here.
+
+## Still required before any execution
+
+Not done, and not authorized by this change:
+
+- Pin the current Anchor IDL and instruction discriminators in source, then check them against the executable program.
+- Derive a position PDA and read that account. An HTTP price is not a position.
+- Simulate an increase transaction. Do not submit it.
+- Require an audited signer, an allowlist, and an owner-approved pilot before submission.
+- Confirm the signature, then read the position account again. A submitted transaction is not a reconciled position.
+
+No write route was called. No signer was created. MAINNET stays locked.
