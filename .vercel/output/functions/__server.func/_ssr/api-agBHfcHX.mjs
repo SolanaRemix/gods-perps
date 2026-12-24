@@ -1,6 +1,6 @@
 import { i as TSS_SERVER_FUNCTION, r as createServerFn } from "./ssr.mjs";
-import { t as authMiddleware } from "./middleware-bUz7vQzU.mjs";
-// node_modules/.nitro/vite/services/ssr/assets/api-CJIWKHz3.js
+import { a as resolveEnvironment, i as pricesDisagree, n as authMiddleware, r as liveExecutionDecision } from "./production-Dqi4eV-7.mjs";
+// node_modules/.nitro/vite/services/ssr/assets/api-agBHfcHX.js
 var createServerRpc = (serverFnMeta, splitImportFn) => {
 	const url = "/_serverFn/" + serverFnMeta.id;
 	return Object.assign(splitImportFn, {
@@ -103,19 +103,32 @@ function fromKraken(raw) {
 	return candles.length >= 60 ? candles.slice(-200) : null;
 }
 async function loadCandles(spec) {
-	try {
-		const candles = fromCoinbase(await getJson(`https://api.exchange.coinbase.com/products/${spec.coinbase}/candles?granularity=900`));
-		if (candles) return {
-			candles,
-			source: "Coinbase spot 15m"
+	const [coinbase, kraken] = await Promise.all([getJson(`https://api.exchange.coinbase.com/products/${spec.coinbase}/candles?granularity=900`).then(fromCoinbase).catch(() => null), getJson(`https://api.kraken.com/0/public/OHLC?pair=${spec.kraken}&interval=15`).then(fromKraken).catch(() => null)]);
+	if (coinbase && kraken) {
+		const left = coinbase[coinbase.length - 1]?.c ?? 0;
+		const right = kraken[kraken.length - 1]?.c ?? 0;
+		if (pricesDisagree(left, right)) return {
+			candles: coinbase,
+			source: "Coinbase and Kraken",
+			disagree: `Coinbase ${left} and Kraken ${right} differ by more than 1.5%. Entries stay closed.`
 		};
-	} catch {}
-	const candles = fromKraken(await getJson(`https://api.kraken.com/0/public/OHLC?pair=${spec.kraken}&interval=15`));
-	if (!candles) throw new Error("candle feed unavailable");
-	return {
-		candles,
-		source: "Kraken spot 15m"
+		return {
+			candles: coinbase,
+			source: "Coinbase spot 15m, Kraken agrees",
+			disagree: null
+		};
+	}
+	if (coinbase) return {
+		candles: coinbase,
+		source: "Coinbase spot 15m",
+		disagree: null
 	};
+	if (kraken) return {
+		candles: kraken,
+		source: "Kraken spot 15m",
+		disagree: null
+	};
+	throw new Error("candle feed unavailable");
 }
 async function loadFunding(spec) {
 	try {
@@ -133,7 +146,7 @@ async function loadFunding(spec) {
 }
 async function loadOne(spec, now) {
 	try {
-		const [{ candles, source }, funding] = await Promise.all([loadCandles(spec), loadFunding(spec)]);
+		const [{ candles, source, disagree }, funding] = await Promise.all([loadCandles(spec), loadFunding(spec)]);
 		const mark = candles[candles.length - 1]?.c ?? null;
 		return {
 			market: spec.market,
@@ -143,7 +156,7 @@ async function loadOne(spec, now) {
 			fetchedAt: now,
 			source,
 			fundingSource: funding.source,
-			error: null
+			error: disagree
 		};
 	} catch (error) {
 		return {
@@ -169,7 +182,7 @@ var loadMarkets = createServerFn({ method: "POST" }).handler(loadMarkets_createS
 	const data = {
 		markets: await Promise.all(SPECS.map((spec) => loadOne(spec, now))),
 		fetchedAt: now,
-		note: "Spot candles are a research feed. They are not Jupiter oracle prices, and the funding figure is not Jupiter borrow."
+		note: "Spot candles are a research feed. A second venue is compared when both answer. They are not Jupiter oracle prices."
 	};
 	cache = {
 		at: now,
@@ -246,7 +259,7 @@ var pushCloudBook_createServerFn_handler = createServerRpc({
 	filename: "src/lib/gods/api.ts"
 }, (opts) => pushCloudBook.__executeServer(opts));
 var pushCloudBook = createServerFn({ method: "POST" }).middleware([authMiddleware]).validator(asPayload).handler(pushCloudBook_createServerFn_handler, async ({ data, context }) => {
-	const { getSql } = await import("./db-DkKgf0Z7.mjs").then((n) => n.t).then((n) => n.t);
+	const { getSql } = await import("./db-B5icbrSw.mjs").then((n) => n.t).then((n) => n.t);
 	await (await getSql())`insert into gods_cloud (user_id, book, settings, journal, updated_at)
       values (${context.userId}, ${data.book}, ${data.settings}, ${data.journal}, now())
       on conflict (user_id) do update
@@ -259,7 +272,7 @@ var pullCloudBook_createServerFn_handler = createServerRpc({
 	filename: "src/lib/gods/api.ts"
 }, (opts) => pullCloudBook.__executeServer(opts));
 var pullCloudBook = createServerFn({ method: "POST" }).middleware([authMiddleware]).handler(pullCloudBook_createServerFn_handler, async ({ context }) => {
-	const { getSql } = await import("./db-DkKgf0Z7.mjs").then((n) => n.t).then((n) => n.t);
+	const { getSql } = await import("./db-B5icbrSw.mjs").then((n) => n.t).then((n) => n.t);
 	const row = (await (await getSql())`select book, settings, journal, updated_at::text as updated_at
       from gods_cloud where user_id = ${context.userId}`)[0];
 	if (!row) return {
@@ -275,4 +288,44 @@ var pullCloudBook = createServerFn({ method: "POST" }).middleware([authMiddlewar
 		updatedAt: String(row.updated_at)
 	};
 });
-export { interpretDesk_createServerFn_handler, loadMarkets_createServerFn_handler, pullCloudBook_createServerFn_handler, pushCloudBook_createServerFn_handler };
+var refuseLiveTrade_createServerFn_handler = createServerRpc({
+	id: "bf0f13981207d28d92d2ce4ca67f342e49f19774d519105088a760a8205e0cde",
+	name: "refuseLiveTrade",
+	filename: "src/lib/gods/api.ts"
+}, (opts) => refuseLiveTrade.__executeServer(opts));
+var refuseLiveTrade = createServerFn({ method: "POST" }).middleware([authMiddleware]).validator((input) => {
+	const key = input?.idempotencyKey;
+	if (typeof key !== "string" || key.length < 8 || key.length > 80) throw new Error("Idempotency key rejected");
+	return {
+		environment: typeof input.environment === "string" ? input.environment.slice(0, 32) : "MAINNET",
+		idempotencyKey: key
+	};
+}).handler(refuseLiveTrade_createServerFn_handler, async ({ data, context }) => {
+	const resolved = resolveEnvironment(data.environment);
+	const decision = liveExecutionDecision({
+		environment: data.environment,
+		signerReady: false,
+		ownerApproved: false
+	});
+	const { getSql } = await import("./db-B5icbrSw.mjs").then((n) => n.t).then((n) => n.t);
+	const sql = await getSql();
+	const reason = decision.reasons.join(" ");
+	const jobId = `job-${context.userId.slice(0, 16)}-${data.idempotencyKey}`.slice(0, 160);
+	await sql`insert into gods_execution_jobs (id, user_id, environment, idempotency_key, status, reason)
+      values (${jobId}, ${context.userId}, ${"PAPER"}, ${data.idempotencyKey}, ${"BLOCKED"}, ${reason})
+      on conflict (user_id, idempotency_key) do update set reason = gods_execution_jobs.reason`;
+	await sql`insert into gods_audit_events (id, user_id, environment, kind, detail)
+      values (${`audit-${jobId}`}, ${context.userId}, ${"PAPER"}, ${"LIVE_REFUSED"}, ${reason})
+      on conflict (id) do nothing`;
+	await sql`insert into gods_risk_assessments (id, user_id, environment, verdict, detail)
+      values (${`risk-${jobId}`}, ${context.userId}, ${"PAPER"}, ${"REJECTED"}, ${reason})
+      on conflict (id) do nothing`;
+	return {
+		ok: false,
+		status: decision.status,
+		environment: resolved.environment,
+		ignored: resolved.refused,
+		reasons: decision.reasons
+	};
+});
+export { interpretDesk_createServerFn_handler, loadMarkets_createServerFn_handler, pullCloudBook_createServerFn_handler, pushCloudBook_createServerFn_handler, refuseLiveTrade_createServerFn_handler };
