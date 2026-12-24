@@ -1,9 +1,9 @@
 import { o as __toESM } from "../_runtime.mjs";
 import { a as createRouter, c as createFileRoute, d as useRouter, f as require_jsx_runtime, l as createRootRoute, n as Scripts, o as Outlet, p as require_react, r as HeadContent, s as lazyRouteComponent } from "../_libs/@tanstack/react-router+[...].mjs";
-import { At as number, Ft as union, Ot as literal, Pt as string, jt as object } from "../_libs/@better-auth/core+[...].mjs";
+import { cn as number, ln as object, mn as union, on as literal, pn as string } from "../_libs/@better-auth/core+[...].mjs";
 import { n as TriangleAlert } from "../_libs/lucide-react.mjs";
-import { n as auth } from "./server-DqH2RxgB.mjs";
-// node_modules/.nitro/vite/services/ssr/assets/router-s_1oU6MO.js
+import { n as auth } from "./server-DM531rNB.mjs";
+// node_modules/.nitro/vite/services/ssr/assets/router-D9XyhSm5.js
 var import_jsx_runtime = require_jsx_runtime();
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var FALLBACK_MESSAGE = "An unexpected error occurred. Try reloading the page.";
@@ -331,7 +331,7 @@ function PreviewHostBridge() {
 	}, [router]);
 	return null;
 }
-var styles_default = "/assets/styles-CilBx8FK.css";
+var styles_default = "/assets/styles-W14WFC8P.css";
 var APP_NAME = "GODS Jupiter Perps";
 var Route$3 = createRootRoute({
 	head: () => ({
@@ -384,9 +384,9 @@ var Route$3 = createRootRoute({
 		})]
 	})
 });
-var $$splitComponentImporter$1 = () => import("./routes-BJpUf0x_.mjs");
+var $$splitComponentImporter$1 = () => import("./routes-RpIicGzd.mjs");
 var Route$2 = createFileRoute("/")({ component: lazyRouteComponent($$splitComponentImporter$1, "component") });
-var $$splitComponentImporter = () => import("./login-C4AQsqpD.mjs");
+var $$splitComponentImporter = () => import("./login-BzlkKt3Z.mjs");
 var Route$1 = createFileRoute("/login")({ component: lazyRouteComponent($$splitComponentImporter, "component") });
 var Route = createFileRoute("/api/auth/$")({ server: { handlers: {
 	GET: ({ request }) => auth.handler(request),

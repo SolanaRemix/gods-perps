@@ -1,1 +1,1 @@
-export { t as createKyselyAdapter, r as kyselyAdapter } from "../_libs/@better-auth/kysely-adapter+[...].mjs";
+export { t as createKyselyAdapter, o as kyselyAdapter } from "../_libs/@better-auth/kysely-adapter+[...].mjs";

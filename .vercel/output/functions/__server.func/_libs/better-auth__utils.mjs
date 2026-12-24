@@ -1,6 +1,41 @@
-import { b as base64, x as base64Url } from "./@better-auth/core+[...].mjs";
-import { r as getWebcryptoSubtle } from "./@better-auth/telemetry+[...].mjs";
-import { randomBytes, scrypt } from "node:crypto";
+import { En as hex, Gn as toBufferSource, Un as base64, Wn as base64Url, kt as getWebcryptoSubtle } from "./@better-auth/core+[...].mjs";
+import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+// node_modules/@better-auth/utils/dist/binary.mjs
+var decoders = /* @__PURE__ */ new Map();
+var encoder = new TextEncoder();
+var binary = {
+	decode: (data, encoding = "utf-8") => {
+		if (!decoders.has(encoding)) decoders.set(encoding, new TextDecoder(encoding));
+		return decoders.get(encoding).decode(data);
+	},
+	encode: (input) => encoder.encode(input)
+};
+// node_modules/@better-auth/utils/dist/hmac.mjs
+var createHMAC = (algorithm = "SHA-256", encoding = "none") => {
+	const hmac = {
+		importKey: async (key, keyUsage) => {
+			return getWebcryptoSubtle().importKey("raw", toBufferSource(key), {
+				name: "HMAC",
+				hash: { name: algorithm }
+			}, false, [keyUsage]);
+		},
+		sign: async (hmacKey, data) => {
+			if (typeof hmacKey === "string") hmacKey = await hmac.importKey(hmacKey, "sign");
+			const signature = await getWebcryptoSubtle().sign("HMAC", hmacKey, toBufferSource(data));
+			if (encoding === "hex") return hex.encode(signature);
+			if (encoding === "base64") return base64.encode(signature);
+			if (encoding === "base64url" || encoding === "base64urlnopad") return base64Url.encode(signature, { padding: encoding !== "base64urlnopad" });
+			return signature;
+		},
+		verify: async (hmacKey, data, signature) => {
+			if (typeof hmacKey === "string") hmacKey = await hmac.importKey(hmacKey, "verify");
+			if (encoding === "hex") signature = typeof signature === "string" ? hex.toBytes(signature) : signature;
+			if (encoding === "base64" || encoding === "base64url" || encoding === "base64urlnopad") signature = await base64.decode(signature);
+			return getWebcryptoSubtle().verify("HMAC", hmacKey, toBufferSource(signature), toBufferSource(data));
+		}
+	};
+	return hmac;
+};
 // node_modules/@better-auth/utils/dist/password.node.mjs
 var config = {
 	N: 16384,
@@ -28,63 +63,10 @@ async function hashPassword(password) {
 async function verifyPassword(hash, password) {
 	const [salt, key] = hash.split(":");
 	if (!salt || !key) throw new Error("Invalid password hash");
-	return (await generateKey(password, salt)).toString("hex") === key;
+	const targetKey = await generateKey(password, salt);
+	const actual = new TextEncoder().encode(targetKey.toString("hex"));
+	const expected = new TextEncoder().encode(key);
+	if (actual.byteLength !== expected.byteLength) return false;
+	return timingSafeEqual(actual, expected);
 }
-// node_modules/@better-auth/utils/dist/binary.mjs
-var decoders = /* @__PURE__ */ new Map();
-var binary = {
-	decode: (data, encoding = "utf-8") => {
-		if (!decoders.has(encoding)) decoders.set(encoding, new TextDecoder(encoding));
-		return decoders.get(encoding).decode(data);
-	},
-	encode: new TextEncoder().encode
-};
-// node_modules/@better-auth/utils/dist/hex.mjs
-var hexadecimal = "0123456789abcdef";
-var hex = {
-	encode: (data) => {
-		if (typeof data === "string") data = new TextEncoder().encode(data);
-		if (data.byteLength === 0) return "";
-		const buffer = new Uint8Array(data);
-		let result = "";
-		for (const byte of buffer) result += byte.toString(16).padStart(2, "0");
-		return result;
-	},
-	decode: (data) => {
-		if (!data) return "";
-		if (typeof data === "string") {
-			if (data.length % 2 !== 0) throw new Error("Invalid hexadecimal string");
-			if (!new RegExp(`^[${hexadecimal}]+$`).test(data)) throw new Error("Invalid hexadecimal string");
-			const result = new Uint8Array(data.length / 2);
-			for (let i = 0; i < data.length; i += 2) result[i / 2] = parseInt(data.slice(i, i + 2), 16);
-			return new TextDecoder().decode(result);
-		}
-		return new TextDecoder().decode(data);
-	}
-};
-// node_modules/@better-auth/utils/dist/hmac.mjs
-var createHMAC = (algorithm = "SHA-256", encoding = "none") => {
-	const hmac = {
-		importKey: async (key, keyUsage) => {
-			return getWebcryptoSubtle().importKey("raw", typeof key === "string" ? new TextEncoder().encode(key) : key, {
-				name: "HMAC",
-				hash: { name: algorithm }
-			}, false, [keyUsage]);
-		},
-		sign: async (hmacKey, data) => {
-			if (typeof hmacKey === "string") hmacKey = await hmac.importKey(hmacKey, "sign");
-			const signature = await getWebcryptoSubtle().sign("HMAC", hmacKey, typeof data === "string" ? new TextEncoder().encode(data) : data);
-			if (encoding === "hex") return hex.encode(signature);
-			if (encoding === "base64" || encoding === "base64url" || encoding === "base64urlnopad") return base64Url.encode(signature, { padding: encoding !== "base64urlnopad" });
-			return signature;
-		},
-		verify: async (hmacKey, data, signature) => {
-			if (typeof hmacKey === "string") hmacKey = await hmac.importKey(hmacKey, "verify");
-			if (encoding === "hex") signature = hex.decode(signature);
-			if (encoding === "base64" || encoding === "base64url" || encoding === "base64urlnopad") signature = await base64.decode(signature);
-			return getWebcryptoSubtle().verify("HMAC", hmacKey, typeof signature === "string" ? new TextEncoder().encode(signature) : signature, typeof data === "string" ? new TextEncoder().encode(data) : data);
-		}
-	};
-	return hmac;
-};
-export { verifyPassword as i, binary as n, hashPassword as r, createHMAC as t };
+export { binary as i, verifyPassword as n, createHMAC as r, hashPassword as t };

@@ -1,5 +1,5 @@
 import { n as createMiddleware } from "./ssr.mjs";
-// node_modules/.nitro/vite/services/ssr/assets/production-Dqi4eV-7.js
+// node_modules/.nitro/vite/services/ssr/assets/production-DGO1MG54.js
 /**
 * Auth middleware for server functions — the standard way to get the caller's
 * verified user id. When deployed the session cookie is same-origin and rides
@@ -26,11 +26,11 @@ import { n as createMiddleware } from "./ssr.mjs";
 * per-user data and scope every query by `context.userId`.
 */
 var authMiddleware = createMiddleware({ type: "function" }).client(async ({ next }) => {
-	const { getBearerToken } = await import("./client-LM-FwMph.mjs").then((n) => n.n);
+	const { getBearerToken } = await import("./client-C5Q-Tl1x.mjs").then((n) => n.n);
 	return next({ sendContext: { bearerToken: getBearerToken() ?? void 0 } });
 }).server(async ({ next, context }) => {
 	const { assertSameSiteRequest } = await import("./isolation.server-z4c_3uw8.mjs");
-	const { requireUserId } = await import("./verify.server-BO1wn8mo.mjs");
+	const { requireUserId } = await import("./verify.server-D-6__aL-.mjs");
 	assertSameSiteRequest();
 	return next({ context: { userId: await requireUserId(context.bearerToken) } });
 });

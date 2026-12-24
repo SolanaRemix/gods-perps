@@ -521,7 +521,7 @@ function getSerializedResponseState() {
 * the dev styles URL for route-scoped CSS collection.
 */
 async function getStartManifest(matchedRoutes) {
-	const { tsrStartManifest } = await import("../_tanstack-start-manifest_v-COGHzMCg.mjs");
+	const { tsrStartManifest } = await import("../_tanstack-start-manifest_v-CF1b_TFp.mjs");
 	const startManifest = tsrStartManifest();
 	let routes = startManifest.routes;
 	routes[rootRouteId];
@@ -543,23 +543,23 @@ async function getStartManifest(matchedRoutes) {
 var manifest = {
 	"5e942045279ee45813bd0bc520951e6deab2833eeb500143b4ef123167646779": {
 		functionName: "pullCloudBook_createServerFn_handler",
-		importer: () => import("./api-agBHfcHX.mjs")
+		importer: () => import("./api-BKw96bqn.mjs")
 	},
 	"bb1b0dbe1b3e1ab91a0351aaa5e79ca0bdca9134aac230f56675f0f4cd1773b1": {
 		functionName: "loadMarkets_createServerFn_handler",
-		importer: () => import("./api-agBHfcHX.mjs")
+		importer: () => import("./api-BKw96bqn.mjs")
 	},
 	"bf0f13981207d28d92d2ce4ca67f342e49f19774d519105088a760a8205e0cde": {
 		functionName: "refuseLiveTrade_createServerFn_handler",
-		importer: () => import("./api-agBHfcHX.mjs")
+		importer: () => import("./api-BKw96bqn.mjs")
 	},
 	"c78297182a2e2dae978dae09bc33c012fcb71dfaf70dd2f8866524f6af53e431": {
 		functionName: "interpretDesk_createServerFn_handler",
-		importer: () => import("./api-agBHfcHX.mjs")
+		importer: () => import("./api-BKw96bqn.mjs")
 	},
 	"d8c9960a16921c596c421818c854839afa263ba807d9cc10f2b984d3f9dbc99e": {
 		functionName: "pushCloudBook_createServerFn_handler",
-		importer: () => import("./api-agBHfcHX.mjs")
+		importer: () => import("./api-BKw96bqn.mjs")
 	}
 };
 async function getServerFnById(id, access) {
@@ -2046,7 +2046,7 @@ var getBaseManifest = getProdBaseManifest;
 var createEarlyHintsForRequest = createEarlyHintsCollector;
 async function loadEntries() {
 	const [routerEntry, startEntry, pluginAdapters] = await Promise.all([
-		import("./router-s_1oU6MO.mjs"),
+		import("./router-D9XyhSm5.mjs"),
 		import("./start-COmmreO7.mjs"),
 		import("./empty-plugin-adapters-CeyhLWeJ.mjs")
 	]);

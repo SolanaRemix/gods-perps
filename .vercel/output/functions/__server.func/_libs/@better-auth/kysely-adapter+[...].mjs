@@ -1,5 +1,5 @@
 import { r as __exportAll } from "../../_runtime.mjs";
-import { Rt as createAdapterFactory, rn as capitalizeFirstLetter, un as logger } from "./core+[...].mjs";
+import { Gt as createAdapterFactory, Ht as diffSchema, It as checksSchema, Jn as capitalizeFirstLetter, Lt as createSchemaCheck, Wt as getExpectedSchema, cr as logger, rr as BetterAuthError, zt as registerSchemaCheck } from "./core+[...].mjs";
 // node_modules/kysely/dist/esm/util/object-utils.js
 function isUndefined(obj) {
 	return typeof obj === "undefined" || obj === void 0;
@@ -15568,6 +15568,91 @@ var MssqlDialect = class {
 		return new MssqlIntrospector(db);
 	}
 };
+// node_modules/@better-auth/kysely-adapter/dist/sqlite-introspector-DeY-XxNH.mjs
+/**
+* Kysely's internal migration table names, mirrored as local constants.
+*
+* Kysely 0.29 moved these from its main entry to the `kysely/migration`
+* subpath (which 0.28 lacks), and the main entry now exports only type stubs
+* with no runtime value, which breaks strict ESM bundlers.
+*
+* The values are stable parts of Kysely's public migration contract. Mirroring
+* them allows the SQLite dialects to support both Kysely 0.28 and 0.29.
+*
+* TODO: Import these from `kysely/migration` after dropping Kysely 0.28.
+*/
+var DEFAULT_MIGRATION_TABLE = "kysely_migration";
+var DEFAULT_MIGRATION_LOCK_TABLE = "kysely_migration_lock";
+function sqliteIntegerPrimaryKeyColumn(columns) {
+	const primaryKeys = columns.filter((column) => column.pk > 0);
+	const primaryKey = primaryKeys.length === 1 ? primaryKeys[0] : void 0;
+	return primaryKey?.type.toLowerCase() === "integer" ? primaryKey.name : void 0;
+}
+async function sqliteGeneratedPrimaryKeyColumn(db, name, columns) {
+	const column = sqliteIntegerPrimaryKeyColumn(columns);
+	if (!column) return;
+	const { rows } = await sql`
+		PRAGMA index_list(${sql.id(name)})
+	`.execute(db.withoutPlugins());
+	return rows.some((index) => index.origin === "pk") ? void 0 : column;
+}
+function toSqliteTableMetadata(table, columns, autoIncrementColumn) {
+	return {
+		name: table.name,
+		isView: table.type === "view",
+		columns: columns.map((column) => ({
+			name: column.name,
+			dataType: column.type,
+			isNullable: column.notnull === 0,
+			isAutoIncrementing: column.name === autoIncrementColumn,
+			hasDefaultValue: column.dflt_value != null
+		}))
+	};
+}
+async function readTableMetadata(db, name) {
+	const { rows: columns } = await sql`
+		PRAGMA table_info(${sql.id(name)})
+	`.execute(db.withoutPlugins());
+	if (columns.length === 0) return;
+	const generatedColumn = await sqliteGeneratedPrimaryKeyColumn(db, name, columns);
+	return toSqliteTableMetadata({ name }, columns, generatedColumn);
+}
+async function introspectSqliteTables(db, tableNames) {
+	if (tableNames.length === 0) return [];
+	try {
+		return await db.introspection.getTables();
+	} catch {
+		return (await Promise.all(tableNames.map((name) => readTableMetadata(db, name)))).filter((table) => table !== void 0);
+	}
+}
+function createSqliteIntrospector(db) {
+	const systemDb = db;
+	async function getSchemas() {
+		return [];
+	}
+	async function getTables(options = { withInternalKyselyTables: false }) {
+		let query = systemDb.selectFrom("sqlite_schema").where("type", "=", "table").where("name", "not like", "sqlite_%").select("name");
+		if (!options.withInternalKyselyTables) query = query.where("name", "!=", DEFAULT_MIGRATION_TABLE).where("name", "!=", DEFAULT_MIGRATION_LOCK_TABLE);
+		const tables = await query.execute();
+		return Promise.all(tables.map(async ({ name }) => {
+			const columns = await db.selectFrom(sql`pragma_table_info(${name})`.as("table_info")).select([
+				"cid",
+				"name",
+				"type",
+				"notnull",
+				"dflt_value",
+				"pk"
+			]).execute();
+			const generatedColumn = await sqliteGeneratedPrimaryKeyColumn(db, name, columns);
+			return toSqliteTableMetadata({ name }, columns, generatedColumn);
+		}));
+	}
+	return {
+		getSchemas,
+		getTables,
+		getMetadata: async (options) => ({ tables: await getTables(options) })
+	};
+}
 // node_modules/@better-auth/kysely-adapter/dist/index.mjs
 function getKyselyDatabaseType(db) {
 	if (!db) return null;
@@ -15586,32 +15671,64 @@ function getKyselyDatabaseType(db) {
 	if ("batch" in db && "exec" in db && "prepare" in db) return "sqlite";
 	return null;
 }
+function checkSchemaName(schemaName, databaseType) {
+	if (schemaName === void 0) return;
+	if (typeof schemaName !== "string" || schemaName.length === 0) throw new BetterAuthError("`database.schemaName` must be a non-empty schema name.");
+	if (databaseType !== "postgres") throw new BetterAuthError(`\`database.schemaName\` is only supported on PostgreSQL, but the configured database type is "${databaseType ?? "unknown"}".`);
+}
 var createKyselyAdapter = async (config) => {
 	const db = config.database;
 	if (!db) return {
 		kysely: null,
 		databaseType: null,
+		introspectIndexes: void 0,
+		schemaName: void 0,
 		transaction: void 0
 	};
-	if ("db" in db) return {
-		kysely: db.db,
-		databaseType: db.type,
-		transaction: db.transaction
-	};
-	if ("dialect" in db) return {
-		kysely: new Kysely({ dialect: db.dialect }),
-		databaseType: db.type,
-		transaction: db.transaction
-	};
+	if ("db" in db) {
+		const schemaName = db.schemaName;
+		checkSchemaName(schemaName, db.type);
+		return {
+			kysely: schemaName ? db.db.withSchema(schemaName) : db.db,
+			databaseType: db.type,
+			introspectIndexes: void 0,
+			schemaName,
+			transaction: db.transaction
+		};
+	}
+	if ("dialect" in db) {
+		const schemaName = db.schemaName;
+		checkSchemaName(schemaName, db.type);
+		const kysely = new Kysely({ dialect: db.dialect });
+		return {
+			kysely: schemaName ? kysely.withSchema(schemaName) : kysely,
+			databaseType: db.type,
+			introspectIndexes: void 0,
+			schemaName,
+			transaction: db.transaction
+		};
+	}
 	let dialect = void 0;
+	let introspectIndexes = void 0;
+	let transaction = void 0;
 	const databaseType = getKyselyDatabaseType(db);
 	if ("createDriver" in db) dialect = db;
-	if ("aggregate" in db && !("createSession" in db)) dialect = new SqliteDialect({ database: db });
-	if ("getConnection" in db) dialect = new MysqlDialect(db);
-	if ("connect" in db) dialect = new PostgresDialect({ pool: db });
+	if ("aggregate" in db && !("createSession" in db)) {
+		dialect = new SqliteDialect({ database: db });
+		transaction = true;
+	}
+	if ("getConnection" in db) {
+		dialect = new MysqlDialect(db);
+		transaction = true;
+	}
+	if ("connect" in db) {
+		dialect = new PostgresDialect({ pool: db });
+		transaction = true;
+	}
 	if ("fileControl" in db) {
-		const { BunSqliteDialect } = await Promise.resolve().then(() => bun_sqlite_dialect_BW9W1_Ps_exports);
+		const { BunSqliteDialect } = await Promise.resolve().then(() => bun_sqlite_dialect_C1xgdqho_exports);
 		dialect = new BunSqliteDialect({ database: db });
+		transaction = true;
 	}
 	if ("createSession" in db) {
 		let DatabaseSync = void 0;
@@ -15628,24 +15745,42 @@ var createKyselyAdapter = async (config) => {
 		if (DatabaseSync && db instanceof DatabaseSync) {
 			const { NodeSqliteDialect } = await Promise.resolve().then(() => node_sqlite_dialect_exports);
 			dialect = new NodeSqliteDialect({ database: db });
+			transaction = true;
 		}
 	}
 	if ("batch" in db && "exec" in db && "prepare" in db) {
-		const { D1SqliteDialect } = await Promise.resolve().then(() => d1_sqlite_dialect_BLC8LXE6_exports);
+		const { createD1IndexIntrospector, D1SqliteDialect } = await Promise.resolve().then(() => d1_sqlite_dialect_CFQyWgtB_exports);
 		dialect = new D1SqliteDialect({ database: db });
+		introspectIndexes = createD1IndexIntrospector(db);
+		transaction = false;
 	}
 	return {
 		kysely: dialect ? new Kysely({ dialect }) : null,
 		databaseType,
-		transaction: void 0
+		introspectIndexes,
+		schemaName: void 0,
+		transaction
 	};
 };
 /**
-* Case-insensitive ILIKE/LIKE for pattern matching.
-* Uses ILIKE on PostgreSQL, LOWER()+LIKE on MySQL/SQLite/MSSQL.
+* LIKE with a backslash ESCAPE clause, so a pattern built with
+* {@link escapeLikePattern} matches `%` and `_` literally. Insensitive mode uses
+* ILIKE on PostgreSQL and LOWER()+LIKE on MySQL/SQLite/MSSQL.
 */
-function insensitiveIlike(columnRef, pattern, dbType) {
-	return dbType === "postgres" ? sql`${sql.ref(columnRef)} ILIKE ${pattern}` : sql`LOWER(${sql.ref(columnRef)}) LIKE LOWER(${pattern})`;
+function escapedLike(columnRef, pattern, dbType, mode) {
+	const column = sql.ref(columnRef);
+	const escape = "\\";
+	if (mode === "sensitive") return sql`${column} LIKE ${pattern} ESCAPE ${escape}`;
+	return dbType === "postgres" ? sql`${column} ILIKE ${pattern} ESCAPE ${escape}` : sql`LOWER(${column}) LIKE LOWER(${pattern}) ESCAPE ${escape}`;
+}
+/**
+* Escapes the LIKE metacharacters in `value` so it matches literally under
+* {@link escapedLike}'s backslash ESCAPE clause. MSSQL also treats `[` as a
+* character-class wildcard.
+*/
+function escapeLikePattern(value, dbType) {
+	const escaped = String(value).replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+	return dbType === "mssql" ? escaped.replace(/\[/g, "\\[") : escaped;
 }
 /**
 * Case-insensitive IN for string arrays.
@@ -15685,6 +15820,161 @@ function insensitiveNe(columnRef, value) {
 		value: value.toLowerCase()
 	};
 }
+/**
+* Converts Kysely table metadata into the shape `diffSchema` compares.
+*/
+function toIntrospectedTables(tables) {
+	return tables.map((table) => ({
+		name: table.name,
+		schema: table.schema,
+		columns: table.columns.map((column) => ({
+			name: column.name,
+			nullable: column.isNullable,
+			hasDefault: column.hasDefaultValue || column.isAutoIncrementing
+		}))
+	}));
+}
+/**
+* The expected schema in the identifiers the connection sends. A plugin that
+* renames identifiers, such as `CamelCasePlugin`, does so in `transformQuery`,
+* so compiling one select per table through the connection yields the names
+* the database is asked for. Without such a plugin the schema is unchanged.
+*/
+function toPhysicalSchema(db, expected) {
+	const physical = {};
+	for (const [table, definition] of Object.entries(expected)) {
+		const entries = Object.entries(definition.fields);
+		const sent = sentIdentifiers(db, table, [definition.idColumn ?? "id", ...entries.map(([column]) => column)]);
+		const fields = {};
+		entries.forEach(([column, attribute], index) => {
+			fields[sent.columns[index + 1] ?? column] = attribute;
+		});
+		physical[sent.table] = {
+			...definition,
+			fields,
+			schema: sent.schema ?? definition.schema,
+			...sent.columns[0] !== "id" && { idColumn: sent.columns[0] }
+		};
+	}
+	return physical;
+}
+/**
+* Compiles a select of `columns` from `table` and reads the identifiers back
+* out of the transformed query, including the schema a plugin such as
+* `WithSchemaPlugin` qualifies the table with. A node the query does not
+* carry in the expected shape leaves its identifier undefined.
+*/
+function sentIdentifiers(db, table, columns) {
+	const { query } = db.selectFrom(table).select(columns).compile();
+	if (!SelectQueryNode.is(query)) return {
+		table,
+		columns: []
+	};
+	const from = query.from?.froms[0];
+	const sentTable = from && TableNode.is(from) ? from.table : void 0;
+	return {
+		schema: sentTable?.schema?.name,
+		table: sentTable?.identifier.name ?? table,
+		columns: (query.selections ?? []).map(({ selection }) => ReferenceNode.is(selection) && ColumnNode.is(selection.column) ? selection.column.column.name : void 0)
+	};
+}
+/**
+* The default schema for migration tooling. Let PostgreSQL resolve role
+* names and privileges, retaining the legacy public fallback when none exists.
+* Runtime validation uses the effective search path instead of this fallback.
+*/
+async function getPostgresSchema(db) {
+	return (await sql`
+		SELECT pg_catalog.current_schema() AS schema
+	`.execute(db.withoutPlugins())).rows[0]?.schema ?? "public";
+}
+async function getMssqlSchema(db) {
+	return (await sql`
+		SELECT SCHEMA_NAME() AS "schemaName"
+	`.execute(db.withoutPlugins())).rows[0]?.schemaName || "dbo";
+}
+/**
+* Reads the tables in `schemas` with the metadata Kysely's PostgreSQL
+* introspector reports. That introspector reads every schema and resolves
+* each one by name, so a schema another connection drops during the read
+* fails it with "schema does not exist" or "relation does not exist".
+*/
+async function introspectPostgresTables(db, schemas) {
+	if (schemas.length === 0) return [];
+	const { rows } = await sql`
+		SELECT
+			ns.nspname AS "schema",
+			c.relname AS "table",
+			c.relkind = 'v' AS "isView",
+			c.relkind = 'f' AS "isForeign",
+			a.attname AS "column",
+			typ.typname AS "dataType",
+			NOT a.attnotnull AS "isNullable",
+			a.atthasdef AS "hasDefaultValue",
+			pg_catalog.pg_get_serial_sequence(
+				pg_catalog.quote_ident(ns.nspname) || '.' || pg_catalog.quote_ident(c.relname),
+				a.attname
+			) IS NOT NULL AS "isAutoIncrementing"
+		FROM pg_catalog.pg_attribute AS a
+		INNER JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid
+		INNER JOIN pg_catalog.pg_namespace AS ns ON ns.oid = c.relnamespace
+		INNER JOIN pg_catalog.pg_type AS typ ON typ.oid = a.atttypid
+		WHERE ns.nspname IN (${sql.join(schemas)})
+			AND ns.nspname !~ '^pg_'
+			AND pg_catalog.has_schema_privilege(ns.oid, 'USAGE')
+			AND c.relkind IN ('r', 'v', 'p', 'f')
+			AND a.attnum >= 0
+			AND NOT a.attisdropped
+		ORDER BY ns.nspname, c.relname, a.attnum
+	`.execute(db.withoutPlugins());
+	const tables = [];
+	let current;
+	for (const { schema, table, isView, isForeign, column, ...metadata } of rows) {
+		if (current?.schema !== schema || current.name !== table) {
+			current = {
+				name: table,
+				schema,
+				isView,
+				isForeign,
+				columns: []
+			};
+			tables.push(current);
+		}
+		current.columns.push({
+			name: column,
+			...metadata
+		});
+	}
+	return tables;
+}
+async function schemaSearchPath(db, dbType) {
+	if (dbType === "postgres") return (await sql`
+			SELECT pg_catalog.current_schemas(true)::text[] AS schemas
+		`.execute(db.withoutPlugins())).rows[0]?.schemas ?? [];
+	if (dbType === "mssql") return [await getMssqlSchema(db), "dbo"];
+}
+/**
+* Compares the live database with the tables this configuration writes. Both
+* sides are read in the identifiers the connection sends: a plugin that
+* renames identifiers or qualifies them with a schema is applied to the
+* expected side, and introspection reports what the database stores.
+*/
+async function findSchemaProblems(db, dbType, expected) {
+	const physical = toPhysicalSchema(db, expected);
+	if (dbType === "sqlite") {
+		const tables = await introspectSqliteTables(db, Object.entries(physical).flatMap(([name, table]) => table.disableMigrations ? [] : [name]));
+		return diffSchema(physical, toIntrospectedTables(tables));
+	}
+	return db.connection().execute(async (connection) => {
+		const searchPath = await schemaSearchPath(connection, dbType);
+		const tables = toIntrospectedTables(dbType === "postgres" ? await introspectPostgresTables(connection, [...searchPath ?? [], ...Object.values(physical).flatMap(({ schema }) => schema ?? [])]) : await connection.introspection.getTables());
+		for (const [name, table] of Object.entries(physical)) {
+			if (table.schema !== void 0 || !searchPath) continue;
+			table.schema = searchPath.find((schema) => tables.some((candidate) => candidate.name === name && candidate.schema === schema)) ?? "";
+		}
+		return diffSchema(physical, tables);
+	});
+}
 var kyselyAdapter = (db, config) => {
 	let lazyOptions = null;
 	let mysqlNoIdWarned = false;
@@ -15697,8 +15987,8 @@ var kyselyAdapter = (db, config) => {
 			const selectAllJoins = (join) => {
 				const allSelects = [];
 				const allSelectsStr = [];
-				if (join) for (const [joinModel, _] of Object.entries(join)) {
-					const fields = schema[getDefaultModelName(joinModel)]?.fields;
+				if (join) for (const [joinModel, joinConfig] of Object.entries(join)) {
+					const fields = schema[joinConfig.modelKey ?? getDefaultModelName(joinModel)]?.fields;
 					const [_joinModelSchema, joinModelName] = joinModel.includes(".") ? joinModel.split(".") : [void 0, joinModel];
 					if (!fields) continue;
 					fields.id = { type: "string" };
@@ -15716,7 +16006,24 @@ var kyselyAdapter = (db, config) => {
 					allSelects
 				};
 			};
-			const withReturning = async (values, builder, model, where) => {
+			const encodeJSONArrays = (modelKey, values) => {
+				if (config?.type !== "postgres") return values;
+				const fields = schema[getDefaultModelName(modelKey)]?.fields;
+				if (!fields) return values;
+				let encoded;
+				for (const [field, attributes] of Object.entries(fields)) {
+					if (attributes.type !== "json") continue;
+					const column = getFieldName({
+						model: modelKey,
+						field
+					});
+					if (!Array.isArray(values[column])) continue;
+					encoded ??= { ...values };
+					encoded[column] = JSON.stringify(values[column]);
+				}
+				return encoded ?? values;
+			};
+			const withReturning = async (values, builder, model, modelKey, where) => {
 				if (config?.type === "mysql") {
 					if (where.length > 0) {
 						const updateResult = await builder.executeTakeFirst();
@@ -15735,28 +16042,28 @@ var kyselyAdapter = (db, config) => {
 							reselectValue = values[reselectField] !== void 0 ? values[reselectField] : where[0].value;
 						} else return null;
 						return await db.selectFrom(model).selectAll().where(getFieldName({
-							model,
+							model: modelKey,
 							field: reselectField
 						}), reselectValue === null ? "is" : "=", reselectValue).limit(1).executeTakeFirst();
 					}
-					await builder.execute();
 					const fetchInserted = async (trx) => {
+						const insertId = (await trx.executeQuery(builder)).insertId;
 						if (values.id) return await trx.selectFrom(model).selectAll().where(getFieldName({
-							model,
+							model: modelKey,
 							field: "id"
 						}), "=", values.id).limit(1).executeTakeFirst();
 						if (options.advanced?.database?.generateId === "serial") {
-							const lastId = (await sql`SELECT LAST_INSERT_ID() as id`.execute(trx)).rows[0]?.id;
-							if (lastId) return await trx.selectFrom(model).selectAll().where(getFieldName({
-								model,
+							if (insertId === void 0) throw new BetterAuthError(`[Kysely Adapter] MySQL did not report an auto-increment id for the inserted "${model}" row. With generateId: "serial" the "id" column must be AUTO_INCREMENT.`);
+							return await trx.selectFrom(model).selectAll().where(getFieldName({
+								model: modelKey,
 								field: "id"
-							}), "=", lastId).limit(1).executeTakeFirst();
+							}), "=", insertId <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(insertId) : insertId.toString()).limit(1).executeTakeFirst();
 						}
-						const modelSchema = schema[getDefaultModelName(model)]?.fields;
+						const modelSchema = schema[modelKey]?.fields;
 						if (modelSchema) for (const [fieldKey, fieldAttr] of Object.entries(modelSchema)) {
 							if (!fieldAttr.unique) continue;
 							const dbFieldName = getFieldName({
-								model,
+								model: modelKey,
 								field: fieldKey
 							});
 							const val = values[dbFieldName];
@@ -15783,7 +16090,7 @@ var kyselyAdapter = (db, config) => {
 				if (config?.type === "mssql") return await builder.outputAll("inserted").executeTakeFirst();
 				return await builder.returningAll().executeTakeFirst();
 			};
-			function convertWhereClause(model, w) {
+			function convertWhereClause(model, modelKey, w) {
 				if (!w) return {
 					and: null,
 					or: null
@@ -15796,7 +16103,7 @@ var kyselyAdapter = (db, config) => {
 					const { field: _field, value: _value, operator = "eq", connector = "AND", mode = "sensitive" } = condition;
 					const value = _value;
 					const field = getFieldName({
-						model,
+						model: modelKey,
 						field: _field
 					});
 					const isInsensitive = mode === "insensitive" && (typeof value === "string" || Array.isArray(value) && value.every((v) => typeof v === "string"));
@@ -15816,17 +16123,9 @@ var kyselyAdapter = (db, config) => {
 							}
 							return eb(f, "not in", Array.isArray(value) ? value : [value]);
 						}
-						if (operator === "contains") {
-							if (isInsensitive && typeof value === "string") return insensitiveIlike(f, `%${value}%`, config?.type);
-							return eb(f, "like", `%${value}%`);
-						}
-						if (operator === "starts_with") {
-							if (isInsensitive && typeof value === "string") return insensitiveIlike(f, `${value}%`, config?.type);
-							return eb(f, "like", `${value}%`);
-						}
-						if (operator === "ends_with") {
-							if (isInsensitive && typeof value === "string") return insensitiveIlike(f, `%${value}`, config?.type);
-							return eb(f, "like", `%${value}`);
+						if (operator === "contains" || operator === "starts_with" || operator === "ends_with") {
+							const literal = escapeLikePattern(value, config?.type);
+							return escapedLike(f, operator === "contains" ? `%${literal}%` : operator === "starts_with" ? `${literal}%` : `%${literal}`, config?.type, isInsensitive && typeof value === "string" ? "insensitive" : "sensitive");
 						}
 						if (operator === "eq") {
 							if (value === null) return eb(f, "is", null);
@@ -15864,13 +16163,13 @@ var kyselyAdapter = (db, config) => {
 				for (const currentRow of rows) {
 					const mainModelFields = {};
 					const joinedModelFields = {};
-					for (const [joinModel] of Object.entries(joinConfig)) joinedModelFields[getModelName(joinModel)] = {};
+					for (const [joinModel] of Object.entries(joinConfig)) joinedModelFields[joinModel] = {};
 					for (const [key, value] of Object.entries(currentRow)) {
 						const keyStr = String(key);
 						let assigned = false;
 						for (const { joinModel, fieldName, joinModelRef } of allSelectsStr) if (keyStr === `_joined_${joinModelRef}_${fieldName}` || keyStr === `_Joined${capitalizeFirstLetter(joinModelRef)}${capitalizeFirstLetter(fieldName)}`) {
-							joinedModelFields[getModelName(joinModel)][getFieldName({
-								model: joinModel,
+							joinedModelFields[joinModel][getFieldName({
+								model: joinConfig[joinModel]?.modelKey ?? joinModel,
 								field: fieldName
 							})] = value;
 							assigned = true;
@@ -15882,22 +16181,22 @@ var kyselyAdapter = (db, config) => {
 					if (!mainId) continue;
 					if (!groupedByMainId.has(mainId)) {
 						const entry = { ...mainModelFields };
-						for (const [joinModel, joinAttr] of Object.entries(joinConfig)) entry[getModelName(joinModel)] = joinAttr.relation === "one-to-one" ? null : [];
+						for (const [joinModel, joinAttr] of Object.entries(joinConfig)) entry[joinModel] = joinAttr.relation === "one-to-one" ? null : [];
 						groupedByMainId.set(mainId, entry);
 					}
 					const entry = groupedByMainId.get(mainId);
 					for (const [joinModel, joinAttr] of Object.entries(joinConfig)) {
 						const isUnique = joinAttr.relation === "one-to-one";
 						const limit = joinAttr.limit ?? 100;
-						const joinedObj = joinedModelFields[getModelName(joinModel)];
+						const joinedObj = joinedModelFields[joinModel];
 						const hasData = joinedObj && Object.keys(joinedObj).length > 0 && Object.values(joinedObj).some((value) => value !== null && value !== void 0);
-						if (isUnique) entry[getModelName(joinModel)] = hasData ? joinedObj : null;
+						if (isUnique) entry[joinModel] = hasData ? joinedObj : null;
 						else {
-							const joinModelName = getModelName(joinModel);
+							const joinModelName = joinModel;
 							if (Array.isArray(entry[joinModelName]) && hasData) {
 								if (entry[joinModelName].length >= limit) continue;
 								const idFieldName = getFieldName({
-									model: joinModel,
+									model: joinAttr.modelKey ?? joinModel,
 									field: "id"
 								});
 								const joinedId = joinedObj[idFieldName];
@@ -15910,7 +16209,7 @@ var kyselyAdapter = (db, config) => {
 				}
 				const result = Array.from(groupedByMainId.values());
 				for (const entry of result) for (const [joinModel, joinAttr] of Object.entries(joinConfig)) if (joinAttr.relation !== "one-to-one") {
-					const joinModelName = getModelName(joinModel);
+					const joinModelName = joinModel;
 					if (Array.isArray(entry[joinModelName])) {
 						const limit = joinAttr.limit ?? 100;
 						if (entry[joinModelName].length > limit) entry[joinModelName] = entry[joinModelName].slice(0, limit);
@@ -15919,17 +16218,18 @@ var kyselyAdapter = (db, config) => {
 				return result;
 			}
 			return {
-				async create({ data, model }) {
-					return await withReturning(data, db.insertInto(model).values(data), model, []);
+				async create({ data, model, modelKey = model }) {
+					const builder = db.insertInto(model).values(encodeJSONArrays(modelKey, data));
+					return await withReturning(data, builder, model, modelKey, []);
 				},
-				async findOne({ model, where, select, join }) {
-					const { and, or } = convertWhereClause(model, where);
+				async findOne({ model, modelKey = model, where, select, join }) {
+					const { and, or } = convertWhereClause(model, modelKey, where);
 					let query = db.selectFrom((eb) => {
 						let b = eb.selectFrom(model);
 						if (and) b = b.where((eb) => eb.and(and.map((expr) => expr(eb))));
 						if (or) b = b.where((eb) => eb.or(or.map((expr) => expr(eb))));
 						if (select?.length && select.length > 0) b = b.select(select.map((field) => getFieldName({
-							model,
+							model: modelKey,
 							field
 						})));
 						else b = b.selectAll();
@@ -15947,14 +16247,14 @@ var kyselyAdapter = (db, config) => {
 					if (join) return processJoinedResults(res, join, allSelectsStr)[0];
 					return row;
 				},
-				async findMany({ model, where, limit, select, offset, sortBy, join }) {
-					const { and, or } = convertWhereClause(model, where);
+				async findMany({ model, modelKey = model, where, limit, select, offset, sortBy, join }) {
+					const { and, or } = convertWhereClause(model, modelKey, where);
 					let query = db.selectFrom((eb) => {
 						let b = eb.selectFrom(model);
 						if (config?.type === "mssql") {
 							if (offset !== void 0) {
 								if (!sortBy) b = b.orderBy(getFieldName({
-									model,
+									model: modelKey,
 									field: "id"
 								}));
 								b = b.offset(offset).fetch(limit || 100);
@@ -15964,13 +16264,13 @@ var kyselyAdapter = (db, config) => {
 							if (offset !== void 0) b = b.offset(offset);
 						}
 						if (sortBy?.field) b = b.orderBy(`${getFieldName({
-							model,
+							model: modelKey,
 							field: sortBy.field
 						})}`, sortBy.direction);
 						if (and) b = b.where((eb) => eb.and(and.map((expr) => expr(eb))));
 						if (or) b = b.where((eb) => eb.or(or.map((expr) => expr(eb))));
 						if (select?.length && select.length > 0) b = b.select(select.map((field) => getFieldName({
-							model,
+							model: modelKey,
 							field
 						})));
 						else b = b.selectAll();
@@ -15983,7 +16283,7 @@ var kyselyAdapter = (db, config) => {
 					const { allSelectsStr, allSelects } = selectAllJoins(join);
 					query = query.select(allSelects);
 					if (sortBy?.field) query = query.orderBy(`${getFieldName({
-						model,
+						model: modelKey,
 						field: sortBy.field
 					})}`, sortBy.direction);
 					const res = await query.execute();
@@ -15991,24 +16291,24 @@ var kyselyAdapter = (db, config) => {
 					if (join) return processJoinedResults(res, join, allSelectsStr);
 					return res;
 				},
-				async update({ model, where, update: values }) {
+				async update({ model, modelKey = model, where, update: values }) {
 					if (where.length === 0) return null;
-					const { and, or } = convertWhereClause(model, where);
-					let query = db.updateTable(model).set(values);
+					const { and, or } = convertWhereClause(model, modelKey, where);
+					let query = db.updateTable(model).set(encodeJSONArrays(modelKey, values));
 					if (and) query = query.where((eb) => eb.and(and.map((expr) => expr(eb))));
 					if (or) query = query.where((eb) => eb.or(or.map((expr) => expr(eb))));
-					return await withReturning(values, query, model, where);
+					return await withReturning(values, query, model, modelKey, where);
 				},
-				async updateMany({ model, where, update: values }) {
-					const { and, or } = convertWhereClause(model, where);
-					let query = db.updateTable(model).set(values);
+				async updateMany({ model, modelKey = model, where, update: values }) {
+					const { and, or } = convertWhereClause(model, modelKey, where);
+					let query = db.updateTable(model).set(encodeJSONArrays(modelKey, values));
 					if (and) query = query.where((eb) => eb.and(and.map((expr) => expr(eb))));
 					if (or) query = query.where((eb) => eb.or(or.map((expr) => expr(eb))));
 					const res = (await query.executeTakeFirst()).numUpdatedRows;
 					return res > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : Number(res);
 				},
-				async count({ model, where }) {
-					const { and, or } = convertWhereClause(model, where);
+				async count({ model, modelKey = model, where }) {
+					const { and, or } = convertWhereClause(model, modelKey, where);
 					let query = db.selectFrom(model).select(db.fn.count("id").as("count"));
 					if (and) query = query.where((eb) => eb.and(and.map((expr) => expr(eb))));
 					if (or) query = query.where((eb) => eb.or(or.map((expr) => expr(eb))));
@@ -16017,30 +16317,30 @@ var kyselyAdapter = (db, config) => {
 					if (typeof res[0].count === "bigint") return Number(res[0].count);
 					return parseInt(res[0].count);
 				},
-				async delete({ model, where }) {
-					const { and, or } = convertWhereClause(model, where);
+				async delete({ model, modelKey = model, where }) {
+					const { and, or } = convertWhereClause(model, modelKey, where);
 					let query = db.deleteFrom(model);
 					if (and) query = query.where((eb) => eb.and(and.map((expr) => expr(eb))));
 					if (or) query = query.where((eb) => eb.or(or.map((expr) => expr(eb))));
 					await query.execute();
 				},
-				async deleteMany({ model, where }) {
-					const { and, or } = convertWhereClause(model, where);
+				async deleteMany({ model, modelKey = model, where }) {
+					const { and, or } = convertWhereClause(model, modelKey, where);
 					let query = db.deleteFrom(model);
 					if (and) query = query.where((eb) => eb.and(and.map((expr) => expr(eb))));
 					if (or) query = query.where((eb) => eb.or(or.map((expr) => expr(eb))));
 					const res = (await query.executeTakeFirst()).numDeletedRows;
 					return res > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : Number(res);
 				},
-				async consumeOne({ model, where }) {
-					const { and, or } = convertWhereClause(model, where);
+				async consumeOne({ model, modelKey = model, where }) {
+					const { and, or } = convertWhereClause(model, modelKey, where);
 					const applyWhere = (query) => {
 						if (and) query = query.where((eb) => eb.and(and.map((expr) => expr(eb))));
 						if (or) query = query.where((eb) => eb.or(or.map((expr) => expr(eb))));
 						return query;
 					};
 					const idField = getFieldName({
-						model,
+						model: modelKey,
 						field: "id"
 					});
 					const deleteSelectedRow = async (db, row) => {
@@ -16068,19 +16368,19 @@ var kyselyAdapter = (db, config) => {
 					}
 					const selectIds = applyWhere(db.selectFrom(model).select(`${model}.${idField}`));
 					const targetIds = config?.type === "mssql" ? selectIds.top(1) : selectIds.limit(1);
-					return deleteWithReturning(db.deleteFrom(model).where(`${model}.${idField}`, "in", targetIds));
+					return deleteWithReturning(applyWhere(db.deleteFrom(model).where(`${model}.${idField}`, "in", targetIds)));
 				},
-				async incrementOne({ model, where, increment, set }) {
-					const { and, or } = convertWhereClause(model, where);
+				async incrementOne({ model, modelKey = model, where, increment, set }) {
+					const { and, or } = convertWhereClause(model, modelKey, where);
 					const applyWhere = (query) => {
 						if (and) query = query.where((eb) => eb.and(and.map((expr) => expr(eb))));
 						if (or) query = query.where((eb) => eb.or(or.map((expr) => expr(eb))));
 						return query;
 					};
-					const assignments = { ...set ?? {} };
+					const assignments = { ...encodeJSONArrays(modelKey, set ?? {}) };
 					for (const [field, delta] of Object.entries(increment)) assignments[field] = sql`${sql.ref(field)} + ${delta}`;
 					const idField = getFieldName({
-						model,
+						model: modelKey,
 						field: "id"
 					});
 					if (config?.type === "mysql") {
@@ -16097,7 +16397,7 @@ var kyselyAdapter = (db, config) => {
 					}
 					const selectIds = applyWhere(db.selectFrom(model).select(`${model}.${idField}`));
 					const targetIds = config?.type === "mssql" ? selectIds.top(1) : selectIds.limit(1);
-					const updateQuery = db.updateTable(model).set(assignments).where(`${model}.${idField}`, "in", targetIds);
+					const updateQuery = applyWhere(db.updateTable(model).set(assignments)).where(`${model}.${idField}`, "in", targetIds);
 					if (config?.type === "mssql") return await updateQuery.outputAll("inserted").executeTakeFirst() ?? null;
 					return await updateQuery.returningAll().executeTakeFirst() ?? null;
 				},
@@ -16132,36 +16432,19 @@ var kyselyAdapter = (db, config) => {
 	const adapter = createAdapterFactory(adapterOptions);
 	return (options) => {
 		lazyOptions = options;
-		return adapter(options);
+		const instance = adapter(options);
+		const schemaCheck = createSchemaCheck(() => findSchemaProblems(db, config?.type, getExpectedSchema(options, { usePlural: config?.usePlural })), "database", options.database);
+		registerSchemaCheck(instance, schemaCheck, { runtimeEnabled: checksSchema(options) });
+		return instance;
 	};
 };
-// node_modules/@better-auth/kysely-adapter/dist/kysely-migration-tables-JkVUjPF_.mjs
-/**
-* Kysely's internal migration table names, mirrored as local constants.
-*
-* Kysely 0.29 moved these from its main entry to the `kysely/migration`
-* subpath (which 0.28 lacks), and the main entry now exports only type stubs
-* with no runtime value, which breaks strict ESM bundlers such as Turbopack.
-* The values are a stable part of Kysely's public migration contract, so
-* mirroring them lets the SQLite dialects run on both Kysely 0.28 and 0.29
-* without importing from a moving path.
-* TODO: Revisit this mirror if Better Auth drops Kysely 0.28 support and can
-* depend on Kysely's `kysely/migration` export.
-*
-* @see https://github.com/better-auth/better-auth/issues/9810
-*/
-var DEFAULT_MIGRATION_TABLE = "kysely_migration";
-var DEFAULT_MIGRATION_LOCK_TABLE = "kysely_migration_lock";
-// node_modules/@better-auth/kysely-adapter/dist/bun-sqlite-dialect-BW9W1_Ps.mjs
-var bun_sqlite_dialect_BW9W1_Ps_exports = /* @__PURE__ */ __exportAll({ BunSqliteDialect: () => BunSqliteDialect });
+// node_modules/@better-auth/kysely-adapter/dist/bun-sqlite-dialect-C1xgdqho.mjs
+var bun_sqlite_dialect_C1xgdqho_exports = /* @__PURE__ */ __exportAll({ BunSqliteDialect: () => BunSqliteDialect });
 var BunSqliteAdapter = class {
 	get supportsCreateIfNotExists() {
 		return true;
 	}
 	get supportsTransactionalDdl() {
-		return false;
-	}
-	get supportsMultipleConnections() {
 		return false;
 	}
 	get supportsReturning() {
@@ -16243,42 +16526,6 @@ var ConnectionMutex$1 = class {
 		resolve?.();
 	}
 };
-var BunSqliteIntrospector = class {
-	#db;
-	constructor(db) {
-		this.#db = db;
-	}
-	async getSchemas() {
-		return [];
-	}
-	async getTables(options = { withInternalKyselyTables: false }) {
-		let query = this.#db.selectFrom("sqlite_schema").where("type", "=", "table").where("name", "not like", "sqlite_%").select("name").$castTo();
-		if (!options.withInternalKyselyTables) query = query.where("name", "!=", DEFAULT_MIGRATION_TABLE).where("name", "!=", DEFAULT_MIGRATION_LOCK_TABLE);
-		const tables = await query.execute();
-		return Promise.all(tables.map(({ name }) => this.#getTableMetadata(name)));
-	}
-	async #getTableMetadata(table) {
-		const db = this.#db;
-		const autoIncrementCol = (await db.selectFrom("sqlite_master").where("name", "=", table).select("sql").$castTo().execute())[0]?.sql?.split(/[\(\),]/)?.find((it) => it.toLowerCase().includes("autoincrement"))?.split(/\s+/)?.[0]?.replace(/["`]/g, "");
-		return {
-			name: table,
-			columns: (await db.selectFrom(sql`pragma_table_info(${table})`.as("table_info")).select([
-				"name",
-				"type",
-				"notnull",
-				"dflt_value"
-			]).execute()).map((col) => ({
-				name: col.name,
-				dataType: col.type,
-				isNullable: !col.notnull,
-				isAutoIncrementing: col.name === autoIncrementCol,
-				hasDefaultValue: col.dflt_value != null
-			})),
-			isView: false,
-			isForeign: false
-		};
-	}
-};
 var BunSqliteQueryCompiler = class extends DefaultQueryCompiler {
 	getCurrentParameterPlaceholder() {
 		return "?";
@@ -16308,12 +16555,49 @@ var BunSqliteDialect = class {
 		return new BunSqliteAdapter();
 	}
 	createIntrospector(db) {
-		return new BunSqliteIntrospector(db);
+		return createSqliteIntrospector(db);
 	}
 };
-// node_modules/@better-auth/kysely-adapter/dist/d1-sqlite-dialect-BLC8LXE6.mjs
-var d1_sqlite_dialect_BLC8LXE6_exports = /* @__PURE__ */ __exportAll({ D1SqliteDialect: () => D1SqliteDialect });
-var D1SqliteAdapter = class extends SqliteAdapter {};
+// node_modules/@better-auth/kysely-adapter/dist/d1-sqlite-dialect-CFQyWgtB.mjs
+var d1_sqlite_dialect_CFQyWgtB_exports = /* @__PURE__ */ __exportAll({
+	D1SqliteDialect: () => D1SqliteDialect,
+	createD1IndexIntrospector: () => createD1IndexIntrospector
+});
+function quoteSqliteStringLiteral(value) {
+	return `'${value.replaceAll("'", "''")}'`;
+}
+function createD1IndexIntrospector(database) {
+	return async (tableNames) => {
+		if (tableNames.length === 0) return [];
+		const indexes = (await database.batch(tableNames.map((tableName) => database.prepare(`PRAGMA index_list(${quoteSqliteStringLiteral(tableName)})`)))).flatMap((indexList, tablePosition) => {
+			const tableName = tableNames[tablePosition];
+			if (!tableName) return [];
+			return indexList.results.map((index) => ({
+				...index,
+				tableName
+			}));
+		});
+		if (indexes.length === 0) return [];
+		const indexColumns = await database.batch(indexes.map((index) => database.prepare(`PRAGMA index_info(${quoteSqliteStringLiteral(index.name)})`)));
+		return indexes.map((index, indexPosition) => ({
+			columns: (indexColumns[indexPosition]?.results ?? []).map((column) => ({
+				fullLength: column.name !== null,
+				name: column.name,
+				position: column.seqno
+			})),
+			name: index.name,
+			partial: index.partial !== 0,
+			table: index.tableName,
+			unique: index.unique !== 0,
+			valid: true
+		}));
+	};
+}
+var D1SqliteAdapter = class extends SqliteAdapter {
+	get supportsMultipleConnections() {
+		return true;
+	}
+};
 var D1SqliteDriver = class {
 	#config;
 	#connection;
@@ -16368,37 +16652,28 @@ var D1SqliteIntrospector = class {
 		return [];
 	}
 	async getTables(options = { withInternalKyselyTables: false }) {
-		let query = this.#db.selectFrom("sqlite_master").where("type", "in", ["table", "view"]).where("name", "not like", "sqlite_%").where("name", "not like", "_cf_%").select([
-			"name",
-			"type",
-			"sql"
-		]).$castTo();
+		let query = this.#db.selectFrom("sqlite_master").where("type", "in", ["table", "view"]).where("name", "not like", "sqlite_%").where("name", "not like", "_cf_%").select(["name", "type"]).$castTo();
 		if (!options.withInternalKyselyTables) query = query.where("name", "!=", DEFAULT_MIGRATION_TABLE).where("name", "!=", DEFAULT_MIGRATION_LOCK_TABLE);
 		const tables = await query.execute();
 		if (tables.length === 0) return [];
 		const statements = tables.map((table) => this.#d1.prepare("SELECT * FROM pragma_table_info(?)").bind(table.name));
 		const batchResults = await this.#d1.batch(statements);
-		return tables.map((table, index) => {
-			const columnInfo = batchResults[index]?.results ?? [];
-			let autoIncrementCol = table.sql?.split(/[(),]/)?.find((it) => it.toLowerCase().includes("autoincrement"))?.split(/\s+/)?.filter(Boolean)?.[0]?.replace(/["`]/g, "");
-			if (!autoIncrementCol) {
-				const pkCols = columnInfo.filter((r) => r.pk > 0);
-				const singlePk = pkCols.length === 1 ? pkCols[0] : void 0;
-				if (singlePk && singlePk.type.toLowerCase() === "integer") autoIncrementCol = singlePk.name;
-			}
-			return {
-				name: table.name,
-				isView: table.type === "view",
-				isForeign: false,
-				columns: columnInfo.map((col) => ({
-					name: col.name,
-					dataType: col.type,
-					isNullable: !col.notnull,
-					isAutoIncrementing: col.name === autoIncrementCol,
-					hasDefaultValue: col.dflt_value != null
-				}))
-			};
+		const rowidCandidates = tables.flatMap((table, index) => {
+			const column = sqliteIntegerPrimaryKeyColumn(batchResults[index]?.results ?? []);
+			return column ? [{
+				index,
+				tableName: table.name,
+				column
+			}] : [];
 		});
+		const indexResults = rowidCandidates.length ? await this.#d1.batch(rowidCandidates.map(({ tableName }) => this.#d1.prepare(`PRAGMA index_list(${quoteSqliteStringLiteral(tableName)})`))) : [];
+		const generatedColumns = new Map(rowidCandidates.filter((_, index) => !indexResults[index]?.results?.some((row) => row.origin === "pk")).map(({ index, column }) => [index, column]));
+		return tables.map((table, index) => {
+			return toSqliteTableMetadata(table, batchResults[index]?.results ?? [], generatedColumns.get(index));
+		});
+	}
+	async getMetadata(options) {
+		return { tables: await this.getTables(options) };
 	}
 };
 var D1SqliteQueryCompiler = class extends SqliteQueryCompiler {};
@@ -16427,9 +16702,6 @@ var NodeSqliteAdapter = class {
 		return true;
 	}
 	get supportsTransactionalDdl() {
-		return false;
-	}
-	get supportsMultipleConnections() {
 		return false;
 	}
 	get supportsReturning() {
@@ -16511,42 +16783,6 @@ var ConnectionMutex = class {
 		resolve?.();
 	}
 };
-var NodeSqliteIntrospector = class {
-	#db;
-	constructor(db) {
-		this.#db = db;
-	}
-	async getSchemas() {
-		return [];
-	}
-	async getTables(options = { withInternalKyselyTables: false }) {
-		let query = this.#db.selectFrom("sqlite_schema").where("type", "=", "table").where("name", "not like", "sqlite_%").select("name").$castTo();
-		if (!options.withInternalKyselyTables) query = query.where("name", "!=", DEFAULT_MIGRATION_TABLE).where("name", "!=", DEFAULT_MIGRATION_LOCK_TABLE);
-		const tables = await query.execute();
-		return Promise.all(tables.map(({ name }) => this.#getTableMetadata(name)));
-	}
-	async #getTableMetadata(table) {
-		const db = this.#db;
-		const autoIncrementCol = (await db.selectFrom("sqlite_master").where("name", "=", table).select("sql").$castTo().execute())[0]?.sql?.split(/[\(\),]/)?.find((it) => it.toLowerCase().includes("autoincrement"))?.split(/\s+/)?.[0]?.replace(/["`]/g, "");
-		return {
-			name: table,
-			columns: (await db.selectFrom(sql`pragma_table_info(${table})`.as("table_info")).select([
-				"name",
-				"type",
-				"notnull",
-				"dflt_value"
-			]).execute()).map((col) => ({
-				name: col.name,
-				dataType: col.type,
-				isNullable: !col.notnull,
-				isAutoIncrementing: col.name === autoIncrementCol,
-				hasDefaultValue: col.dflt_value != null
-			})),
-			isView: false,
-			isForeign: false
-		};
-	}
-};
 var NodeSqliteQueryCompiler = class extends DefaultQueryCompiler {
 	getCurrentParameterPlaceholder() {
 		return "?";
@@ -16576,7 +16812,7 @@ var NodeSqliteDialect = class {
 		return new NodeSqliteAdapter();
 	}
 	createIntrospector(db) {
-		return new NodeSqliteIntrospector(db);
+		return createSqliteIntrospector(db);
 	}
 };
-export { PostgresIntrospector as a, sql as c, PostgresAdapter as i, getKyselyDatabaseType as n, PostgresQueryCompiler as o, kyselyAdapter as r, CompiledQuery as s, createKyselyAdapter as t };
+export { introspectPostgresTables as a, toPhysicalSchema as c, PostgresQueryCompiler as d, CompiledQuery as f, getPostgresSchema as i, PostgresAdapter as l, getKyselyDatabaseType as n, kyselyAdapter as o, sql as p, getMssqlSchema as r, toIntrospectedTables as s, createKyselyAdapter as t, PostgresIntrospector as u };
