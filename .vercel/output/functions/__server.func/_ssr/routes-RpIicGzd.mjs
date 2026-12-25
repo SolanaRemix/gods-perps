@@ -2,12 +2,12 @@ import { o as __toESM } from "../_runtime.mjs";
 import { f as require_jsx_runtime, p as require_react, u as Link } from "../_libs/@tanstack/react-router+[...].mjs";
 import { a as Settings, c as Play, d as Layers, f as Gauge, h as Activity, i as Shield, l as Pause, m as ChartLine, o as ScrollText, p as FlaskConical, r as Square, s as Radio, t as Wallet, u as Lock } from "../_libs/lucide-react.mjs";
 import { i as ResponsiveContainer, n as YAxis, r as Area, t as AreaChart } from "../_libs/recharts+[...].mjs";
-import { i as signOut, t as authClient } from "./client-LM-FwMph.mjs";
-import { a as hasGateSessionMarker } from "./server-BOBhfRxH.mjs";
+import { i as signOut, t as authClient } from "./client-C5Q-Tl1x.mjs";
+import { a as hasGateSessionMarker } from "./server-DM531rNB.mjs";
+import { n as authMiddleware, t as JUPITER_STATUS } from "./production-DGO1MG54.mjs";
 import { a as getServerFnById, i as TSS_SERVER_FUNCTION, r as createServerFn } from "./ssr.mjs";
-import { t as authMiddleware } from "./middleware-bUz7vQzU.mjs";
 import { t as Mark } from "./mark-VqsFe7N5.mjs";
-// node_modules/.nitro/vite/services/ssr/assets/routes-DJjNqawX.js
+// node_modules/.nitro/vite/services/ssr/assets/routes-RpIicGzd.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 /**
@@ -178,12 +178,12 @@ var DEFAULT_SETTINGS = {
 	riskPerTradePct: BALANCED.riskPerTradePct
 };
 var ASSUMPTIONS = {
-	prices: "15-minute candles from Coinbase spot (Kraken if Coinbase fails). This is not the Jupiter perps oracle.",
+	prices: "15-minute candles from Coinbase, checked against Kraken when both respond. This is not the Jupiter perps oracle.",
 	funding: "Funding is the OKX USDT-perp 8-hour rate, used only as a holding-cost proxy. It is not Jupiter borrow interest.",
 	fees: `Paper fills assume 6 bps open, 6 bps close, and 4 bps slippage. Not a live Jupiter schedule.`,
-	slots: "Jupiter's position account model is documented as nine slots per wallet, covering SOL, ETH, and BTC long and short. This desk allows one open paper position by default and never promises those nine live slots.",
+	slots: "Jupiter user docs (2026-12-21) say six positions, one per SOL, ETH, and BTC side. An official agent skill says nine. This desk has not read a position account and allows one paper position by default.",
 	session: "A paper session lasts 12 hours in this browser, then new entries stop. Stops can still run. There is no unattended cloud worker and no mainnet signer.",
-	layers: "Jupiter's published Perps API is marked 0.0.1. This build does not call it. A paper fill is not proof a transaction landed."
+	layers: "The Perps HTTP API is published as OpenAPI 0.0.1. This build does not call its write routes and does not submit an on-chain instruction."
 };
 function clamp(n, lo, hi) {
 	return Math.max(lo, Math.min(hi, n));
@@ -467,7 +467,7 @@ function planOrder(analysis, market, side, book, settings, marks, mode) {
 	const stopDistPct = clamp(1.6 * analysis.atr / Math.max(mark, 1e-9), .006, .05);
 	if (.0016 > stopDistPct * .5) reasons.push("fees and slippage would eat the stop");
 	let notional = equity * (settings.riskPerTradePct / 100) / stopDistPct;
-	let leverage = clamp(settings.maxLeverage, 1.1, settings.maxLeverage);
+	const leverage = clamp(settings.maxLeverage, 1.1, settings.maxLeverage);
 	let collateral = notional / leverage;
 	const collar = equity * (settings.maxCollateralPct / 100);
 	if (collateral > collar) {
@@ -1697,6 +1697,14 @@ function asPayload(input) {
 }
 var pushCloudBook = createServerFn({ method: "POST" }).middleware([authMiddleware]).validator(asPayload).handler(createSsrRpc("d8c9960a16921c596c421818c854839afa263ba807d9cc10f2b984d3f9dbc99e"));
 var pullCloudBook = createServerFn({ method: "POST" }).middleware([authMiddleware]).handler(createSsrRpc("5e942045279ee45813bd0bc520951e6deab2833eeb500143b4ef123167646779"));
+var refuseLiveTrade = createServerFn({ method: "POST" }).middleware([authMiddleware]).validator((input) => {
+	const key = input?.idempotencyKey;
+	if (typeof key !== "string" || key.length < 8 || key.length > 80) throw new Error("Idempotency key rejected");
+	return {
+		environment: typeof input.environment === "string" ? input.environment.slice(0, 32) : "MAINNET",
+		idempotencyKey: key
+	};
+}).handler(createSsrRpc("bf0f13981207d28d92d2ce4ca67f342e49f19774d519105088a760a8205e0cde"));
 var KEY = "gods-perps-book-v1";
 function initial() {
 	return {
@@ -2221,6 +2229,31 @@ async function askInterpreter() {
 		commit({
 			...state,
 			banner: "AI read needs an account session, and it still cannot place a trade."
+		});
+	}
+}
+async function recordLiveRefusal() {
+	if (!cloudOn) {
+		commit({
+			...state,
+			banner: "Live execution is blocked. Sign in if you want that refusal written to the account audit."
+		});
+		return;
+	}
+	try {
+		const result = await refuseLiveTrade({ data: {
+			environment: "MAINNET",
+			idempotencyKey: `block-${Date.now().toString(36)}`
+		} });
+		commit({
+			...state,
+			banner: "Live order refused. No transaction was built or signed.",
+			cloudNote: result.reasons[0] ?? "Blocked."
+		});
+	} catch {
+		commit({
+			...state,
+			banner: "The audit write failed. Live execution is still blocked."
 		});
 	}
 }
@@ -2951,14 +2984,28 @@ function Desk() {
 								})
 							] }),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, { children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Eyebrow, { children: "Two Jupiter layers" }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Eyebrow, { children: "Jupiter integration" }),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 									className: "mt-2 text-sm",
-									children: "Quotes would come from the Perps API. Wallet and position truth would be read from chain. Neither layer is connected."
+									children: JUPITER_STATUS.evidence
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 									className: "mt-2 text-xs text-mute",
-									children: ASSUMPTIONS.layers
+									children: JUPITER_STATUS.slots
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "mt-2 text-xs text-mute",
+									children: JUPITER_STATUS.workerNote
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: `${danger} mt-4 w-full`,
+									onClick: () => void recordLiveRefusal(),
+									children: "Request a live order"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "mt-2 text-xs text-mute",
+									children: "That request is refused and, if you are signed in, written to the account audit. It does not build a transaction."
 								})
 							] }),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {

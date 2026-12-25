@@ -1,4 +1,4 @@
-import { Rt as createAdapterFactory, un as logger } from "./@better-auth/core+[...].mjs";
+import { Gt as createAdapterFactory, cr as logger } from "./@better-auth/core+[...].mjs";
 // node_modules/@better-auth/memory-adapter/dist/index.mjs
 /**
 * Case-insensitive in-memory comparison helpers.
@@ -91,8 +91,26 @@ function rowChanged(baseRow, cloneRow) {
 	if (baseRow === void 0) return true;
 	return JSON.stringify(baseRow) !== JSON.stringify(cloneRow);
 }
+/**
+* Serial ids come from a counter shared by every adapter and transaction on
+* the same live database. A transaction writes to its own clone, so an id read
+* only from the table being written could be picked twice by overlapping
+* transactions, and the later commit would overwrite the other's row. The
+* table's highest id is still read as a floor, for rows seeded into the
+* database directly or created with a forced id. The row count is not a safe
+* next id, since it can equal a stored row's id once an earlier row is deleted.
+*/
+var lastSerialIdsByDb = /* @__PURE__ */ new WeakMap();
 var memoryAdapter = (db, config) => {
 	let lazyOptions = null;
+	const lastSerialIds = lastSerialIdsByDb.get(db) ?? /* @__PURE__ */ new Map();
+	lastSerialIdsByDb.set(db, lastSerialIds);
+	const reserveSerialId = (model, rows) => {
+		let max = lastSerialIds.get(model) ?? 0;
+		for (const row of rows ?? []) if (typeof row.id === "number" && row.id > max) max = row.id;
+		lastSerialIds.set(model, max + 1);
+		return max + 1;
+	};
 	/**
 	* Build an adapter factory whose operations read and write `activeDb`.
 	* The non-transactional adapter targets the live `db`. A transaction
@@ -112,10 +130,6 @@ var memoryAdapter = (db, config) => {
 			usePlural: false,
 			debugLogs: config?.debugLogs || false,
 			supportsArrays: true,
-			customTransformInput(props) {
-				if (props.options.advanced?.database?.generateId === "serial" && props.field === "id" && props.action === "create") return activeDb[props.model].length + 1;
-				return props.data;
-			},
 			transaction: async (cb) => {
 				const base = structuredClone(activeDb);
 				const clone = structuredClone(activeDb);
@@ -124,12 +138,12 @@ var memoryAdapter = (db, config) => {
 				return result;
 			}
 		},
-		adapter: ({ getFieldName, getDefaultFieldName, options, getModelName }) => {
-			const applySortToRecords = (records, sortBy, model) => {
+		adapter: ({ getFieldName, getDefaultFieldName, options }) => {
+			const applySortToRecords = (records, sortBy, modelKey) => {
 				if (!sortBy) return records;
 				return records.sort((a, b) => {
 					const field = getFieldName({
-						model,
+						model: modelKey,
 						field: sortBy.field
 					});
 					const aValue = a[field];
@@ -146,7 +160,7 @@ var memoryAdapter = (db, config) => {
 					return sortBy.direction === "asc" ? comparison : -comparison;
 				});
 			};
-			function convertWhereClause(where, model, join, select) {
+			function convertWhereClause(where, model, modelKey, join, select, sortBy) {
 				const baseRecords = (() => {
 					const table = activeDb[model];
 					if (!table) {
@@ -174,7 +188,10 @@ var memoryAdapter = (db, config) => {
 							case "ends_with":
 								if (isInsensitive) return insensitiveEndsWith(record[field], value);
 								return record[field].endsWith(value);
-							case "ne": return isInsensitive ? !insensitiveCompare(record[field], value) : record[field] !== value;
+							case "ne":
+								if (isInsensitive) return !insensitiveCompare(record[field], value);
+								if (value === null) return record[field] != null;
+								return record[field] !== value;
 							case "gt": return value != null && Boolean(record[field] > value);
 							case "gte": return value != null && Boolean(record[field] >= value);
 							case "lt": return value != null && Boolean(record[field] < value);
@@ -185,31 +202,32 @@ var memoryAdapter = (db, config) => {
 								return record[field] === value;
 						}
 					};
-					let records = table.filter((record) => {
-						if (!where.length || where.length === 0) return true;
-						let result = evalClause(record, where[0]);
-						for (const clause of where) {
-							const clauseResult = evalClause(record, clause);
-							if (clause.connector === "OR") result = result || clauseResult;
-							else result = result && clauseResult;
-						}
-						return result;
+					const andGroup = where.filter((clause) => clause.connector === "AND" || !clause.connector);
+					const orGroup = where.filter((clause) => clause.connector === "OR");
+					const records = table.filter((record) => {
+						if (!where.length) return true;
+						const andMatches = andGroup.length === 0 || andGroup.every((clause) => evalClause(record, clause));
+						const orMatches = orGroup.length === 0 || orGroup.some((clause) => evalClause(record, clause));
+						return andMatches && orMatches;
 					});
-					if (select?.length && select.length > 0) records = records.map((record) => Object.fromEntries(Object.entries(record).filter(([key]) => select.includes(getDefaultFieldName({
-						model,
-						field: key
-					})))));
-					return records;
+					return applySortToRecords(records, sortBy, modelKey);
 				})();
-				if (!join) return baseRecords;
+				const pickSelected = (record) => {
+					if (!select?.length) return record;
+					return Object.fromEntries(Object.entries(record).filter(([key]) => select.includes(getDefaultFieldName({
+						model: modelKey,
+						field: key
+					}))));
+				};
+				if (!join) return baseRecords.map(pickSelected);
 				const grouped = /* @__PURE__ */ new Map();
 				const seenIds = /* @__PURE__ */ new Map();
 				for (const baseRecord of baseRecords) {
 					const baseId = String(baseRecord.id);
 					if (!grouped.has(baseId)) {
-						const nested = { ...baseRecord };
+						const nested = { ...pickSelected(baseRecord) };
 						for (const [joinModel, joinAttr] of Object.entries(join)) {
-							const joinModelName = getModelName(joinModel);
+							const joinModelName = joinModel;
 							if (joinAttr.relation === "one-to-one") nested[joinModelName] = null;
 							else {
 								nested[joinModelName] = [];
@@ -220,7 +238,7 @@ var memoryAdapter = (db, config) => {
 					}
 					const nestedEntry = grouped.get(baseId);
 					for (const [joinModel, joinAttr] of Object.entries(join)) {
-						const joinModelName = getModelName(joinModel);
+						const joinModelName = joinModel;
 						const joinTable = activeDb[joinModelName];
 						if (!joinTable) {
 							logger.error(`[MemoryAdapter] JoinOption model ${joinModelName} not found in the DB`, Object.keys(activeDb));
@@ -247,13 +265,13 @@ var memoryAdapter = (db, config) => {
 			}
 			return {
 				create: async ({ model, data }) => {
-					if (options.advanced?.database?.generateId === "serial") data.id = activeDb[getModelName(model)].length + 1;
+					if (options.advanced?.database?.generateId === "serial") data.id = reserveSerialId(model, activeDb[model]);
 					if (!activeDb[model]) activeDb[model] = [];
 					activeDb[model].push(data);
 					return data;
 				},
-				findOne: async ({ model, where, select, join }) => {
-					const res = convertWhereClause(where, model, join, select);
+				findOne: async ({ model, modelKey = model, where, select, join }) => {
+					const res = convertWhereClause(where, model, modelKey, join, select);
 					if (join) {
 						const resArray = res;
 						if (!resArray.length) return null;
@@ -261,43 +279,42 @@ var memoryAdapter = (db, config) => {
 					}
 					return res[0] || null;
 				},
-				findMany: async ({ model, where, sortBy, limit, select, offset, join }) => {
-					const res = convertWhereClause(where || [], model, join, select);
+				findMany: async ({ model, modelKey = model, where, sortBy, limit, select, offset, join }) => {
+					const res = convertWhereClause(where || [], model, modelKey, join, select, sortBy);
 					if (join) {
 						const resArray = res;
 						if (!resArray.length) return [];
-						applySortToRecords(resArray, sortBy, model);
 						let paginatedRecords = resArray;
 						if (offset !== void 0) paginatedRecords = paginatedRecords.slice(offset);
 						if (limit !== void 0) paginatedRecords = paginatedRecords.slice(0, limit);
 						return paginatedRecords;
 					}
-					let table = applySortToRecords(res, sortBy, model);
+					let table = res;
 					if (offset !== void 0) table = table.slice(offset);
 					if (limit !== void 0) table = table.slice(0, limit);
 					return table || [];
 				},
-				count: async ({ model, where }) => {
-					if (where) return convertWhereClause(where, model).length;
+				count: async ({ model, modelKey = model, where }) => {
+					if (where) return convertWhereClause(where, model, modelKey).length;
 					return activeDb[model].length;
 				},
-				update: async ({ model, where, update }) => {
+				update: async ({ model, modelKey = model, where, update }) => {
 					if (where.length === 0) return null;
-					const res = convertWhereClause(where, model);
+					const res = convertWhereClause(where, model, modelKey);
 					res.forEach((record) => {
 						Object.assign(record, update);
 					});
 					return res[0] || null;
 				},
-				delete: async ({ model, where }) => {
+				delete: async ({ model, modelKey = model, where }) => {
 					if (where.length === 0) return;
 					const table = activeDb[model];
-					const res = convertWhereClause(where, model);
+					const res = convertWhereClause(where, model, modelKey);
 					activeDb[model] = table.filter((record) => !res.includes(record));
 				},
-				deleteMany: async ({ model, where }) => {
+				deleteMany: async ({ model, modelKey = model, where }) => {
 					const table = activeDb[model];
-					const res = convertWhereClause(where, model);
+					const res = convertWhereClause(where, model, modelKey);
 					let count = 0;
 					activeDb[model] = table.filter((record) => {
 						if (res.includes(record)) {
@@ -308,22 +325,22 @@ var memoryAdapter = (db, config) => {
 					});
 					return count;
 				},
-				consumeOne: async ({ model, where }) => {
+				consumeOne: async ({ model, modelKey = model, where }) => {
 					const table = activeDb[model];
-					const target = convertWhereClause(where, model)[0];
+					const target = convertWhereClause(where, model, modelKey)[0];
 					if (!target) return null;
 					activeDb[model] = table.filter((record) => record !== target);
 					return target;
 				},
-				incrementOne: async ({ model, where, increment, set }) => {
-					const target = convertWhereClause(where, model)[0];
+				incrementOne: async ({ model, modelKey = model, where, increment, set }) => {
+					const target = convertWhereClause(where, model, modelKey)[0];
 					if (!target) return null;
 					for (const [field, delta] of Object.entries(increment)) target[field] = (typeof target[field] === "number" ? target[field] : 0) + delta;
 					if (set) Object.assign(target, set);
 					return target;
 				},
-				updateMany: async ({ model, where, update }) => {
-					const res = convertWhereClause(where, model);
+				updateMany: async ({ model, modelKey = model, where, update }) => {
+					const res = convertWhereClause(where, model, modelKey);
 					res.forEach((record) => {
 						Object.assign(record, update);
 					});

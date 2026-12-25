@@ -222,16 +222,16 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const ASSUMPTIONS = {
   prices:
-    "15-minute candles from Coinbase spot (Kraken if Coinbase fails). This is not the Jupiter perps oracle.",
+    "15-minute candles from Coinbase, checked against Kraken when both respond. This is not the Jupiter perps oracle.",
   funding:
     "Funding is the OKX USDT-perp 8-hour rate, used only as a holding-cost proxy. It is not Jupiter borrow interest.",
   fees: `Paper fills assume ${OPEN_FEE_BPS} bps open, ${CLOSE_FEE_BPS} bps close, and ${SLIP_BPS} bps slippage. Not a live Jupiter schedule.`,
   slots:
-    "Jupiter's position account model is documented as nine slots per wallet, covering SOL, ETH, and BTC long and short. This desk allows one open paper position by default and never promises those nine live slots.",
+    "Jupiter user docs (2026-12-21) say six positions, one per SOL, ETH, and BTC side. An official agent skill says nine. This desk has not read a position account and allows one paper position by default.",
   session:
     "A paper session lasts 12 hours in this browser, then new entries stop. Stops can still run. There is no unattended cloud worker and no mainnet signer.",
   layers:
-    "Jupiter's published Perps API is marked 0.0.1. This build does not call it. A paper fill is not proof a transaction landed.",
+    "The Perps HTTP API is published as OpenAPI 0.0.1. This build does not call its write routes and does not submit an on-chain instruction.",
 };
 
 export function clamp(n: number, lo: number, hi: number): number {
@@ -344,12 +344,6 @@ export function vwap(candles: Candle[]): number | null {
   }
   if (vol <= 0) return null;
   return pv / vol;
-}
-
-function signOf(n: number): -1 | 0 | 1 {
-  if (n > 0.15) return 1;
-  if (n < -0.15) return -1;
-  return 0;
 }
 
 export function feedStale(feed: Feed | undefined, now: number): string | null {
@@ -605,7 +599,7 @@ export function planOrder(
 
   const targetRisk = equity * (settings.riskPerTradePct / 100);
   let notional = targetRisk / stopDistPct;
-  let leverage = clamp(settings.maxLeverage, 1.1, settings.maxLeverage);
+  const leverage = clamp(settings.maxLeverage, 1.1, settings.maxLeverage);
   let collateral = notional / leverage;
   const collar = equity * (settings.maxCollateralPct / 100);
   if (collateral > collar) {
@@ -1255,7 +1249,7 @@ export type BacktestResult = {
   note: string;
 };
 
-export function runBacktest(feed: Feed, settings: Settings): BacktestResult {
+export function runBacktest(feed: Feed, settings: Settings, entryFromIndex = 80): BacktestResult {
   const candles = feed.candles;
   if (candles.length < 90) {
     return {
@@ -1290,7 +1284,7 @@ export function runBacktest(feed: Feed, settings: Settings): BacktestResult {
       settings,
       feeds: [sample],
       now,
-      allowEntries: true,
+      allowEntries: i >= entryFromIndex,
     });
     book = stepped.book;
     phase = stepped.phase === "EMERGENCY" ? "EMERGENCY" : "SCANNING";
@@ -1319,7 +1313,10 @@ export function runBacktest(feed: Feed, settings: Settings): BacktestResult {
     funding: round2(book.fundingPaid),
     maxDrawdownPct: Math.round(maxDd * 10) / 10,
     endEquity: round2(equityOf(book, { [feed.market]: last.c })),
-    note: "In-sample walk of this loaded 15-minute window with the same rules as the desk. Not out-of-sample. Not Jupiter fills. Not evidence of profit.",
+    note:
+      entryFromIndex > 80
+        ? "Entries in this walk start after the earlier window. Bars before that are indicator history only. Not Jupiter fills and not evidence of profit."
+        : "In-sample walk of this loaded 15-minute window with the same rules as the desk. Not out-of-sample. Not Jupiter fills. Not evidence of profit.",
   };
 }
 
@@ -1384,7 +1381,7 @@ export function runProbes(now = 1_700_000_000_000 + 96 * BAR_MS): Probe[] {
   });
 
   const settings = clampSettings(DEFAULT_SETTINGS);
-  let book = emptyBook(now);
+  const book = emptyBook(now);
   const first = tick({
     book,
     phase: "SCANNING",

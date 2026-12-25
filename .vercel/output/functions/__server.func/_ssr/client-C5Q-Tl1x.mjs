@@ -1,20 +1,82 @@
 import { o as __toESM } from "../_runtime.mjs";
 import { t as __exportAll } from "./rolldown-runtime-D3KUYPsf.mjs";
-import { n as PACKAGE_VERSION, r as getBaseURL, t as GENERIC_OAUTH_ERROR_CODES } from "./url-DSXRPpRt.mjs";
-import { in as toKebabCase, on as createFetch, rn as capitalizeFirstLetter, sn as isSafeUrlScheme } from "../_libs/@better-auth/core+[...].mjs";
+import { t as getBaseURL } from "./url-Dzr7y_FO.mjs";
+import { Jn as capitalizeFirstLetter, Qn as isPayloadMethod, Yn as toKebabCase, Zn as createFetch, er as isSafeUrlScheme } from "../_libs/@better-auth/core+[...].mjs";
 import { a as atom, i as onSet, n as STORE_UNMOUNT_DELAY, r as onMount, t as listenKeys } from "../_libs/nanostores.mjs";
 import { n as defu } from "../_libs/defu.mjs";
 import { p as require_react } from "../_libs/@tanstack/react-router+[...].mjs";
-// node_modules/.nitro/vite/services/ssr/assets/client-LM-FwMph.js
+// node_modules/.nitro/vite/services/ssr/assets/client-C5Q-Tl1x.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
-var genericOAuthClient = () => {
-	return {
-		id: "generic-oauth-client",
-		version: PACKAGE_VERSION,
-		$InferServerPlugin: {},
-		$ERROR_CODES: GENERIC_OAUTH_ERROR_CODES
-	};
+var redirectPlugin = {
+	id: "redirect",
+	name: "Redirect",
+	hooks: { onSuccess(context) {
+		if (context.data?.url && context.data?.redirect && isSafeUrlScheme(context.data.url)) {
+			if (typeof window !== "undefined" && window.location) {
+				if (window.location) try {
+					window.location.href = context.data.url;
+				} catch {}
+			}
+		}
+	} }
 };
+var JSON_SIGNATURE = /^\s*["[{]|^\s*-?\d{1,16}(\.\d{1,17})?([Ee][+-]?\d+)?\s*$/;
+var SPECIAL_VALUES = {
+	true: true,
+	false: false,
+	null: null,
+	undefined: void 0,
+	nan: NaN,
+	infinity: Number.POSITIVE_INFINITY,
+	"-infinity": Number.NEGATIVE_INFINITY
+};
+var ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+function isValidDate(date) {
+	return date instanceof Date && !isNaN(date.getTime());
+}
+function parseISODate(value) {
+	const match = ISO_DATE_REGEX.exec(value);
+	if (!match) return null;
+	const [, year, month, day, hour, minute, second, ms, offsetSign, offsetHour, offsetMinute] = match;
+	const date = new Date(Date.UTC(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10), parseInt(hour, 10), parseInt(minute, 10), parseInt(second, 10), ms ? parseInt(ms.padEnd(3, "0"), 10) : 0));
+	if (offsetSign) {
+		const offset = (parseInt(offsetHour, 10) * 60 + parseInt(offsetMinute, 10)) * (offsetSign === "+" ? -1 : 1);
+		date.setUTCMinutes(date.getUTCMinutes() + offset);
+	}
+	return isValidDate(date) ? date : null;
+}
+function betterJSONParse(value, options = {}) {
+	const { strict = false, warnings = false, reviver, parseDates = true } = options;
+	if (typeof value !== "string") return value;
+	const trimmed = value.trim();
+	const lowerValue = trimmed.toLowerCase();
+	if (lowerValue.length <= 9 && lowerValue in SPECIAL_VALUES) return SPECIAL_VALUES[lowerValue];
+	if (!JSON_SIGNATURE.test(trimmed)) {
+		if (strict) throw new SyntaxError("[better-json] Invalid JSON");
+		return value;
+	}
+	try {
+		const secureReviver = (key, value) => {
+			if (key === "__proto__" || key === "constructor" && value && typeof value === "object" && "prototype" in value) {
+				if (strict) throw new Error("[better-json] Potential prototype pollution attempt detected");
+				if (warnings) console.warn(`[better-json] Dropping "${key}" key to prevent prototype pollution`);
+				return;
+			}
+			if (parseDates && typeof value === "string") {
+				const date = parseISODate(value);
+				if (date) return date;
+			}
+			return reviver ? reviver(key, value) : value;
+		};
+		return JSON.parse(trimmed, secureReviver);
+	} catch (error) {
+		if (strict) throw error;
+		return value;
+	}
+}
+function parseJSON(value, options = { strict: true }) {
+	return betterJSONParse(value, options);
+}
 function isPlainObject(value) {
 	if (typeof value !== "object" || value === null) return false;
 	const prototype = Object.getPrototypeOf(value);
@@ -53,86 +115,15 @@ function withEquality(store, isEqual) {
 		if (isEqual(store.value, newValue)) abort();
 	});
 }
-var PROTO_POLLUTION_PATTERNS = {
-	proto: /"(?:_|\\u0{2}5[Ff]){2}(?:p|\\u0{2}70)(?:r|\\u0{2}72)(?:o|\\u0{2}6[Ff])(?:t|\\u0{2}74)(?:o|\\u0{2}6[Ff])(?:_|\\u0{2}5[Ff]){2}"\s*:/,
-	constructor: /"(?:c|\\u0063)(?:o|\\u006[Ff])(?:n|\\u006[Ee])(?:s|\\u0073)(?:t|\\u0074)(?:r|\\u0072)(?:u|\\u0075)(?:c|\\u0063)(?:t|\\u0074)(?:o|\\u006[Ff])(?:r|\\u0072)"\s*:/,
-	protoShort: /"__proto__"\s*:/,
-	constructorShort: /"constructor"\s*:/
-};
-var JSON_SIGNATURE = /^\s*["[{]|^\s*-?\d{1,16}(\.\d{1,17})?([Ee][+-]?\d+)?\s*$/;
-var SPECIAL_VALUES = {
-	true: true,
-	false: false,
-	null: null,
-	undefined: void 0,
-	nan: NaN,
-	infinity: Number.POSITIVE_INFINITY,
-	"-infinity": Number.NEGATIVE_INFINITY
-};
-var ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
-function isValidDate(date) {
-	return date instanceof Date && !isNaN(date.getTime());
+var kAuthQuery = Symbol.for("better-auth:auth-query");
+function isAuthQueryStore(store) {
+	return kAuthQuery in store && store[kAuthQuery] === true;
 }
-function parseISODate(value) {
-	const match = ISO_DATE_REGEX.exec(value);
-	if (!match) return null;
-	const [, year, month, day, hour, minute, second, ms, offsetSign, offsetHour, offsetMinute] = match;
-	const date = new Date(Date.UTC(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10), parseInt(hour, 10), parseInt(minute, 10), parseInt(second, 10), ms ? parseInt(ms.padEnd(3, "0"), 10) : 0));
-	if (offsetSign) {
-		const offset = (parseInt(offsetHour, 10) * 60 + parseInt(offsetMinute, 10)) * (offsetSign === "+" ? -1 : 1);
-		date.setUTCMinutes(date.getUTCMinutes() + offset);
-	}
-	return isValidDate(date) ? date : null;
+function createAuthQueryAtom(initialValue) {
+	const queryAtom = /* @__PURE__ */ atom(initialValue);
+	Object.defineProperty(queryAtom, kAuthQuery, { value: true });
+	return queryAtom;
 }
-function betterJSONParse(value, options = {}) {
-	const { strict = false, warnings = false, reviver, parseDates = true } = options;
-	if (typeof value !== "string") return value;
-	const trimmed = value.trim();
-	const lowerValue = trimmed.toLowerCase();
-	if (lowerValue.length <= 9 && lowerValue in SPECIAL_VALUES) return SPECIAL_VALUES[lowerValue];
-	if (!JSON_SIGNATURE.test(trimmed)) {
-		if (strict) throw new SyntaxError("[better-json] Invalid JSON");
-		return value;
-	}
-	if (Object.entries(PROTO_POLLUTION_PATTERNS).some(([key, pattern]) => {
-		const matches = pattern.test(trimmed);
-		if (matches && warnings) console.warn(`[better-json] Detected potential prototype pollution attempt using ${key} pattern`);
-		return matches;
-	}) && strict) throw new Error("[better-json] Potential prototype pollution attempt detected");
-	try {
-		const secureReviver = (key, value) => {
-			if (key === "__proto__" || key === "constructor" && value && typeof value === "object" && "prototype" in value) {
-				if (warnings) console.warn(`[better-json] Dropping "${key}" key to prevent prototype pollution`);
-				return;
-			}
-			if (parseDates && typeof value === "string") {
-				const date = parseISODate(value);
-				if (date) return date;
-			}
-			return reviver ? reviver(key, value) : value;
-		};
-		return JSON.parse(trimmed, secureReviver);
-	} catch (error) {
-		if (strict) throw error;
-		return value;
-	}
-}
-function parseJSON(value, options = { strict: true }) {
-	return betterJSONParse(value, options);
-}
-var redirectPlugin = {
-	id: "redirect",
-	name: "Redirect",
-	hooks: { onSuccess(context) {
-		if (context.data?.url && context.data?.redirect && isSafeUrlScheme(context.data.url)) {
-			if (typeof window !== "undefined" && window.location) {
-				if (window.location) try {
-					window.location.href = context.data.url;
-				} catch {}
-			}
-		}
-	} }
-};
 var kBroadcastChannel = Symbol.for("better-auth:broadcast-channel");
 var now$1 = () => Math.floor(Date.now() / 1e3);
 var WindowBroadcastChannel = class {
@@ -158,15 +149,16 @@ var WindowBroadcastChannel = class {
 	}
 	setup() {
 		if (typeof window === "undefined" || typeof window.addEventListener === "undefined") return () => {};
+		const target = window;
 		const handler = (event) => {
 			if (event.key !== this.name) return;
 			const message = JSON.parse(event.newValue ?? "{}");
 			if (message?.event !== "session" || !message?.data) return;
 			this.listeners.forEach((listener) => listener(message));
 		};
-		window.addEventListener("storage", handler);
+		target.addEventListener("storage", handler);
 		return () => {
-			window.removeEventListener("storage", handler);
+			target.removeEventListener("storage", handler);
 		};
 	}
 };
@@ -188,12 +180,13 @@ var WindowFocusManager = class {
 	}
 	setup() {
 		if (typeof window === "undefined" || typeof document === "undefined" || typeof window.addEventListener === "undefined") return () => {};
+		const target = document;
 		const visibilityHandler = () => {
 			if (document.visibilityState === "visible") this.setFocused(true);
 		};
-		document.addEventListener("visibilitychange", visibilityHandler, false);
+		target.addEventListener("visibilitychange", visibilityHandler, false);
 		return () => {
-			document.removeEventListener("visibilitychange", visibilityHandler, false);
+			target.removeEventListener("visibilitychange", visibilityHandler, false);
 		};
 	}
 };
@@ -204,7 +197,8 @@ function getGlobalFocusManager() {
 var kOnlineManager = Symbol.for("better-auth:online-manager");
 var WindowOnlineManager = class {
 	listeners = /* @__PURE__ */ new Set();
-	isOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+	isOnline = globalThis.navigator?.onLine ?? true;
+	activeSetups = 0;
 	subscribe(listener) {
 		this.listeners.add(listener);
 		return () => {
@@ -217,13 +211,21 @@ var WindowOnlineManager = class {
 	}
 	setup() {
 		if (typeof window === "undefined" || typeof window.addEventListener === "undefined") return () => {};
+		const online = globalThis.navigator?.onLine;
+		if (this.activeSetups === 0 && typeof online === "boolean") this.isOnline = online;
+		this.activeSetups++;
+		const target = window;
 		const onOnline = () => this.setOnline(true);
 		const onOffline = () => this.setOnline(false);
-		window.addEventListener("online", onOnline, false);
-		window.addEventListener("offline", onOffline, false);
+		target.addEventListener("online", onOnline, false);
+		target.addEventListener("offline", onOffline, false);
+		let active = true;
 		return () => {
-			window.removeEventListener("online", onOnline, false);
-			window.removeEventListener("offline", onOffline, false);
+			if (!active) return;
+			active = false;
+			this.activeSetups--;
+			target.removeEventListener("online", onOnline, false);
+			target.removeEventListener("offline", onOffline, false);
 		};
 	}
 };
@@ -303,11 +305,12 @@ function createSessionRefreshManager(opts) {
 	const init = () => {
 		if (state.isInitialized) return;
 		state.isInitialized = true;
+		setupSignalSubscription();
+		if (typeof window === "undefined") return;
 		setupPolling();
 		setupBroadcast();
 		setupFocusRefetch();
 		setupOnlineRefetch();
-		setupSignalSubscription();
 		state.cleanupBroadcastSetup = getGlobalBroadcastChannel().setup();
 		state.cleanupFocusSetup = getGlobalFocusManager().setup();
 		state.cleanupOnlineSetup = getGlobalOnlineManager().setup();
@@ -358,6 +361,17 @@ function createSessionRefreshManager(opts) {
 }
 var isServer = () => typeof window === "undefined";
 var SESSION_MOUNT_DEDUPE_INTERVAL = STORE_UNMOUNT_DELAY;
+function hydrateSessionAtom(sessionAtom, session) {
+	if (typeof window === "undefined") return;
+	const currentSession = sessionAtom.get();
+	if (currentSession.data !== null || session === null) return;
+	sessionAtom.set({
+		...currentSession,
+		data: session,
+		error: null,
+		isPending: false
+	});
+}
 /**
 * Normalize $fetch response: `throw: true` returns data directly,
 * otherwise `{ data, error }`.
@@ -387,7 +401,7 @@ function getSessionAtom($fetch, options) {
 		freshUntil = 0;
 	});
 	const refetch = (queryParams) => fetchSession(queryParams);
-	const session = /* @__PURE__ */ atom({
+	const session = createAuthQueryAtom({
 		data: null,
 		error: null,
 		isPending: true,
@@ -417,6 +431,7 @@ function getSessionAtom($fetch, options) {
 			if (data?.needsRefresh) try {
 				const refreshRes = await $fetch("/get-session", {
 					method: "POST",
+					body: {},
 					signal
 				});
 				if (signal.aborted) return "aborted";
@@ -531,6 +546,7 @@ var resolvePublicAuthUrl = (basePath) => {
 		} catch {}
 	}
 };
+var matchesSessionSignal = (path) => path === "/sign-out" || path === "/update-user" || path === "/update-session" || path === "/sign-up/email" || path === "/sign-in/email" || path === "/delete-user" || path === "/verify-email" || path === "/revoke-sessions" || path === "/revoke-session" || path === "/revoke-other-sessions" || path === "/change-email" || path === "/change-password";
 var getClientConfig = (options, loadEnv) => {
 	const isCredentialsSupported = "credentials" in Request.prototype;
 	const baseURL = getBaseURL(options?.baseURL, options?.basePath, void 0, loadEnv) ?? resolvePublicAuthUrl(options?.basePath) ?? "/api/auth";
@@ -564,6 +580,12 @@ var getClientConfig = (options, loadEnv) => {
 		]
 	});
 	const { $sessionSignal, session, broadcastSessionUpdate } = getSessionAtom($fetch, options);
+	let hasHydrated = false;
+	const hydrateSession = (sessionData) => {
+		if (hasHydrated || sessionData === null) return;
+		hasHydrated = true;
+		hydrateSessionAtom(session, sessionData);
+	};
 	const plugins = options?.plugins || [];
 	let pluginsActions = {};
 	const pluginsAtoms = {
@@ -578,9 +600,7 @@ var getClientConfig = (options, loadEnv) => {
 	};
 	const atomListeners = [{
 		signal: "$sessionSignal",
-		matcher(path) {
-			return path === "/sign-out" || path === "/update-user" || path === "/update-session" || path === "/sign-up/email" || path === "/sign-in/email" || path === "/delete-user" || path === "/verify-email" || path === "/revoke-sessions" || path === "/revoke-session" || path === "/revoke-other-sessions" || path === "/change-email" || path === "/change-password";
-		},
+		matcher: matchesSessionSignal,
 		callback(path) {
 			if (path === "/sign-out") broadcastSessionUpdate("signout");
 			else if (path === "/update-user" || path === "/update-session") broadcastSessionUpdate("updateUser");
@@ -609,20 +629,14 @@ var getClientConfig = (options, loadEnv) => {
 		pluginsAtoms,
 		pluginPathMethods,
 		atomListeners,
+		hydrateSession,
+		$sessionSignal,
 		$fetch,
 		$store
 	};
 };
 function isAtom(value) {
 	return typeof value === "object" && value !== null && "get" in value && typeof value.get === "function" && "lc" in value && typeof value.lc === "number";
-}
-function getMethod(path, knownPathMethods, args) {
-	const method = knownPathMethods[path];
-	const { fetchOptions, query: _query, ...body } = args || {};
-	if (method) return method;
-	if (fetchOptions?.method) return fetchOptions.method;
-	if (body && Object.keys(body).length > 0) return "POST";
-	return "GET";
 }
 function createDynamicPathProxy(routes, client, knownPathMethods, atoms, atomListeners) {
 	function createProxy(path = []) {
@@ -650,13 +664,13 @@ function createDynamicPathProxy(routes, client, knownPathMethods, atoms, atomLis
 					...fetchOptions,
 					...argFetchOptions
 				};
-				const method = getMethod(routePath, knownPathMethods, arg);
+				const method = knownPathMethods[routePath] || options.method || (Object.keys(body).length > 0 ? "POST" : "GET");
 				return await client(routePath, {
 					...options,
-					body: method === "GET" ? void 0 : {
+					body: isPayloadMethod(method) ? {
 						...body,
 						...options?.body || {}
-					},
+					} : void 0,
 					query: query || options?.query,
 					method,
 					async onSuccess(context) {
@@ -670,7 +684,7 @@ function createDynamicPathProxy(routes, client, knownPathMethods, atoms, atomLis
 						const visited = /* @__PURE__ */ new Set();
 						for (const match of matches) {
 							const signal = atoms[match.signal];
-							if (!signal) return;
+							if (!signal) continue;
 							if (visited.has(match.signal)) continue;
 							visited.add(match.signal);
 							/**
@@ -726,18 +740,19 @@ function useStore(store, options = {}) {
 		return store.listen(emitChange);
 	}, deps);
 	const get = () => snapshotRef.current;
-	return (0, import_react.useSyncExternalStore)(subscribe, get, get);
+	return (0, import_react.useSyncExternalStore)(subscribe, get, isAuthQueryStore(store) ? () => store.init : get);
 }
 function getAtomKey(str) {
 	return `use${capitalizeFirstLetter(str)}`;
 }
 function createAuthClient(options) {
-	const { pluginPathMethods, pluginsActions, pluginsAtoms, $fetch, $store, atomListeners } = getClientConfig(options);
+	const { pluginPathMethods, pluginsActions, pluginsAtoms, hydrateSession, $fetch, $store, atomListeners } = getClientConfig(options);
 	const resolvedHooks = {};
 	for (const [key, value] of Object.entries(pluginsAtoms)) resolvedHooks[getAtomKey(key)] = () => useStore(value);
 	return createDynamicPathProxy({
 		...pluginsActions,
 		...resolvedHooks,
+		hydrateSession,
 		$fetch,
 		$store
 	}, $fetch, pluginPathMethods, pluginsAtoms, atomListeners);
@@ -878,14 +893,11 @@ var client_exports = /* @__PURE__ */ __exportAll({ getBearerToken: () => getBear
 * leaves the bearer token in place, and `onRequest` keeps re-attaching it, so
 * the visitor stays signed in.
 */
-var authClient = createAuthClient({
-	plugins: [genericOAuthClient()],
-	fetchOptions: { onRequest(ctx) {
-		const token = getBearerToken();
-		if (token) ctx.headers.set("Authorization", `Bearer ${token}`);
-		return ctx;
-	} }
-});
+var authClient = createAuthClient({ fetchOptions: { onRequest(ctx) {
+	const token = getBearerToken();
+	if (token) ctx.headers.set("Authorization", `Bearer ${token}`);
+	return ctx;
+} } });
 var BEARER_KEY = "grok-auth.bearer-token";
 /** The stored preview bearer token, or null. */
 function getBearerToken() {
@@ -950,10 +962,11 @@ async function signIn(providerId, opts = {}) {
 		}
 		return;
 	}
-	const { data, error } = await authClient.signIn.oauth2({
-		providerId,
+	const { data, error } = await authClient.signIn.social({
+		provider: providerId,
 		callbackURL,
-		errorCallbackURL
+		errorCallbackURL,
+		disableRedirect: true
 	});
 	if (error) throw new Error(error.message ?? "Sign-in failed");
 	if (data?.url) window.location.href = data.url;

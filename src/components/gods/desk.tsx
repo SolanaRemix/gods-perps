@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link } from "@tanstack/react-router";
 import {
   Activity,
   FlaskConical,
@@ -17,7 +16,6 @@ import {
   Wallet,
 } from "lucide-react";
 import { Area, AreaChart, ResponsiveContainer, YAxis } from "recharts";
-import { UserButton } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import {
   ACCEPTANCE,
@@ -36,15 +34,22 @@ import {
   pricePnl,
   sessionActive,
 } from "@/lib/gods/engine";
-import { bps, money, px, signedPct, tone } from "@/lib/gods/format";
+import { money, px, signedPct, tone } from "@/lib/gods/format";
+import { JUPITER_STATUS } from "@/lib/gods/production";
+import { compareWindows, paperExport, paperPerformance } from "@/lib/gods/desk-ops";
+import { formatDeskTime, rangeStartInZone } from "@/lib/gods/prefs";
 import {
   acknowledgeEmergency,
   acceptanceSummary,
   armPaper,
   askInterpreter,
   authorizePaperSession,
+  checkHealth,
+  closeAllPaper,
   closeOne,
   hydrate,
+  operatorEmergency,
+  patchPrefs,
   pausePaper,
   patchSettings,
   refreshFeeds,
@@ -52,10 +57,12 @@ import {
   resetBook,
   resetPeak,
   revokePaperSession,
+  recordLiveRefusal,
   runArmedTick,
   runDeskProbes,
   runLab,
   saveCloud,
+  savePrefsToAccount,
   selectMarket,
   setCloudEnabled,
   setOwner,
@@ -63,6 +70,7 @@ import {
   useDesk,
 } from "@/lib/gods/store";
 import { Mark } from "./mark";
+import { SettingsBoard } from "./settings-board";
 
 type Section =
   | "home"
@@ -111,10 +119,14 @@ export function Desk() {
   const { user, isPending } = useCurrentUserState();
   const [section, setSection] = useState<Section>("home");
   const [more, setMore] = useState(false);
-  const [confirm, setConfirm] = useState<"stop" | "reset" | "peak" | null>(null);
+  const [confirm, setConfirm] = useState<"stop" | "reset" | "peak" | "closeAll" | "emergency" | null>(null);
+  const [pendingClose, setPendingClose] = useState<MarketId | null>(null);
   const [probes, setProbes] = useState<Probe[]>([]);
   const [walletNote, setWalletNote] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
+  const [range, setRange] = useState<"all" | "7" | "30">("all");
+  const [walkNote, setWalkNote] = useState<string | null>(null);
+  const [version, setVersion] = useState<{ commit: string | null; ref: string | null } | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -127,6 +139,16 @@ export function Desk() {
   useEffect(() => {
     setCloudEnabled(Boolean(user));
   }, [user]);
+
+  useEffect(() => {
+    if (section !== "release" && section !== "settings" && section !== "plane") return;
+    void fetch("/api/version")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (body && typeof body === "object") setVersion({ commit: body.commit ?? null, ref: body.ref ?? null });
+      })
+      .catch(() => setVersion(null));
+  }, [section]);
 
   useEffect(() => {
     if (desk.phase !== "SCANNING" && desk.phase !== "MONITORING" && desk.phase !== "PAUSED") return;
@@ -144,6 +166,8 @@ export function Desk() {
     return mark ? sum + pricePnl(position, mark) - position.fundingUsd : sum;
   }, 0);
   const counts = acceptanceSummary();
+  const fromMs = range === "all" ? null : rangeStartInZone(Date.now(), Number(range), desk.prefs.timezone);
+  const stats = paperPerformance(desk.book, fromMs);
   const feed = desk.feeds.find((item) => item.market === desk.selected) ?? desk.feeds[0];
   const decision = desk.decisions.find((item) => item.market === desk.selected) ?? desk.decisions[0];
 
@@ -151,6 +175,7 @@ export function Desk() {
     setSection(next);
     setMore(false);
     setConfirm(null);
+    setPendingClose(null);
   }
 
   async function connectWallet() {
@@ -457,13 +482,46 @@ export function Desk() {
                       <Fact label="Collateral" value={money(position.collateralUsd)} />
                       <Fact label="Funding" value={money(position.fundingUsd)} />
                     </dl>
-                    <button type="button" className={`${danger} mt-4 w-full`} onClick={() => closeOne(position.market)}>
+                    <button
+                      type="button"
+                      className={`${danger} mt-4 w-full`}
+                      onClick={() => {
+                        if (desk.prefs.confirmClose) setPendingClose(position.market);
+                        else closeOne(position.market);
+                      }}
+                    >
                       Close paper position
                     </button>
+                    {pendingClose === position.market ? (
+                      <div className="mt-3">
+                        <p className="text-sm">Close the paper {position.market} position at the current mark?</p>
+                        <div className="mt-2 grid grid-cols-2 gap-2">
+                          <button type="button" className={danger} onClick={() => { closeOne(position.market); setPendingClose(null); }}>Confirm</button>
+                          <button type="button" className={ghost} onClick={() => setPendingClose(null)}>Cancel</button>
+                        </div>
+                      </div>
+                    ) : null}
                   </Card>
                 );
               })
             )
+          ) : null}
+          {section === "positions" && desk.book.positions.length > 0 ? (
+            <Card>
+              {confirm === "closeAll" ? (
+                <Confirm
+                  copy="Close every paper position that still has a fresh mark?"
+                  onYes={() => {
+                    closeAllPaper();
+                    setConfirm(null);
+                  }}
+                  onNo={() => setConfirm(null)}
+                />
+              ) : (
+                <button type="button" className={`${danger} w-full`} onClick={() => setConfirm("closeAll")}>Close all paper positions</button>
+              )}
+              <p className="mt-2 text-xs text-mute">Paper marks only. A stale feed leaves that position open. These are not Jupiter positions.</p>
+            </Card>
           ) : null}
 
           {section === "performance" ? (
@@ -472,7 +530,7 @@ export function Desk() {
               <div className="mt-3 h-40 min-w-0">
                 {mounted ? (
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={desk.book.curve}>
+                    <AreaChart data={desk.book.curve.filter((point) => fromMs == null || point.t >= fromMs)}>
                       <YAxis hide domain={["dataMin", "dataMax"]} />
                       <Area dataKey="eq" stroke="var(--color-signal)" fill="var(--color-signal)" fillOpacity={0.12} strokeWidth={2} dot={false} isAnimationActive={false} />
                     </AreaChart>
@@ -483,11 +541,22 @@ export function Desk() {
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3">
                 <Fact label="Realized" value={money(desk.book.realized)} />
-                <Fact label="Fees" value={money(desk.book.fees)} />
-                <Fact label="Funding" value={money(desk.book.fundingPaid)} />
-                <Fact label="Closes" value={String(desk.book.journal.filter((item) => item.kind === "CLOSE").length)} />
+                <Fact label="Open PnL" value={money(openPnl)} />
+                <Fact label="Fees" value={money(stats.feesBook)} />
+                <Fact label="Funding" value={money(stats.fundingBook)} />
+                <Fact label="Wins" value={String(stats.wins)} />
+                <Fact label="Losses" value={String(stats.losses)} />
+                <Fact label="Profit factor" value={stats.profitFactor == null ? "n/a" : stats.profitFactor.toFixed(2)} />
+                <Fact label="Range DD" value={signedPct(-stats.maxDrawdownPct)} />
               </div>
-              <p className="mt-4 text-xs text-mute">These numbers are paper fills on spot candles. They are not Jupiter results and they are not a promise.</p>
+              <div className="mt-4 grid grid-cols-3 gap-2">
+                {(["all", "7", "30"] as const).map((item) => (
+                  <button key={item} type="button" className={range === item ? primary : ghost} onClick={() => setRange(item)}>
+                    {item === "all" ? "All" : `${item}d`}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-4 text-xs text-mute">{stats.rangeNote} Unrealized {money(openPnl)} is not included in realized.</p>
             </Card>
           ) : null}
 
@@ -501,6 +570,19 @@ export function Desk() {
                   <li className="flex items-center justify-between gap-3 text-mute"><span>Mainnet</span><Pill tone="ember">Locked</Pill></li>
                 </ul>
                 <p className="mt-3 text-xs text-mute">Test stays locked because Jupiter compatibility is not established. Mainnet stays locked until the release gates pass and you explicitly authorize a pilot.</p>
+                <p className="mt-3 font-mono text-xs">{version?.commit ?? "Commit not injected in this process"}</p>
+                <button type="button" className={`${ghost} mt-4 w-full`} onClick={() => void checkHealth()}>Run health check</button>
+                {desk.healthNote ? <p className="mt-2 text-sm text-mute">{desk.healthNote}</p> : null}
+                {desk.health ? (
+                  <ul className="mt-3 space-y-1 text-sm">
+                    <li>Database {desk.health.database}</li>
+                    <li>Auth {desk.health.auth}</li>
+                    <li>Jupiter HTTP {desk.health.jupiterRead ?? "no response"} · read probe only</li>
+                    <li>Feed {desk.feedState}</li>
+                    <li>Worker {desk.health.worker}</li>
+                    <li>Risk engine running on the paper book</li>
+                  </ul>
+                ) : null}
               </Card>
               <Card>
                 <Eyebrow>Authority</Eyebrow>
@@ -512,9 +594,14 @@ export function Desk() {
                 </ol>
               </Card>
               <Card>
-                <Eyebrow>Two Jupiter layers</Eyebrow>
-                <p className="mt-2 text-sm">Quotes would come from the Perps API. Wallet and position truth would be read from chain. Neither layer is connected.</p>
-                <p className="mt-2 text-xs text-mute">{ASSUMPTIONS.layers}</p>
+                <Eyebrow>Jupiter integration</Eyebrow>
+                <p className="mt-2 text-sm">{JUPITER_STATUS.evidence}</p>
+                <p className="mt-2 text-xs text-mute">{JUPITER_STATUS.slots}</p>
+                <p className="mt-2 text-xs text-mute">{JUPITER_STATUS.workerNote}</p>
+                <button type="button" className={`${danger} mt-4 w-full`} onClick={() => void recordLiveRefusal()}>
+                  Request a live order
+                </button>
+                <p className="mt-2 text-xs text-mute">That request is refused and, if you are signed in, written to the account audit. It does not build a transaction.</p>
               </Card>
               <ul className="space-y-2">
                 {SERVICES.map((service) => (
@@ -586,6 +673,21 @@ export function Desk() {
               <Eyebrow>In-sample walk · {desk.selected}</Eyebrow>
               <p className="mt-2 text-sm text-mute">Same rules as the live paper desk, replayed over the loaded 15-minute window. One window is not out-of-sample proof.</p>
               <button type="button" className={`${primary} mt-4 w-full`} onClick={runLab}>Run walk</button>
+              <button
+                type="button"
+                className={`${ghost} mt-2 w-full`}
+                onClick={() => {
+                  if (!feed) {
+                    setWalkNote("No feed loaded.");
+                    return;
+                  }
+                  const split = compareWindows(feed, desk.settings);
+                  setWalkNote(split.ok ? `Sample ${split.sampleBars} bars, net ${money(split.sample.net)}. Holdout ${split.holdoutBars} bars, net ${money(split.holdout.net)}. ${split.note}` : split.reason);
+                }}
+              >
+                Compare holdout
+              </button>
+              {walkNote ? <p className="mt-3 text-xs text-mute">{walkNote}</p> : null}
               {desk.backtest ? (
                 <div className="mt-4 grid grid-cols-2 gap-3">
                   <Fact label="Trades" value={String(desk.backtest.trades)} />
@@ -647,7 +749,7 @@ export function Desk() {
                 {desk.book.journal.slice().reverse().slice(0, 40).map((event) => (
                   <li key={event.id}>
                     <p className="text-sm font-medium">{event.title}</p>
-                    <p className="text-xs text-mute">{event.market} · {event.kind}{event.pnlUsd != null ? ` · ${money(event.pnlUsd)}` : ""}</p>
+                    <p className="text-xs text-mute">{formatDeskTime(event.ts, desk.prefs.timezone)} · {event.market} · {event.kind}{event.pnlUsd != null ? ` · ${money(event.pnlUsd)}` : ""}</p>
                     <p className="text-sm text-mute">{event.detail}</p>
                   </li>
                 ))}
@@ -656,57 +758,47 @@ export function Desk() {
           ) : null}
 
           {section === "settings" ? (
-            <>
-              <Card>
-                <Eyebrow>Account</Eyebrow>
-                {isPending ? <p className="mt-2 text-sm text-mute">Checking account…</p> : null}
-                {!isPending && user ? (
-                  <div className="mt-3 space-y-3">
-                    <UserButton />
-                    <button type="button" className={`${primary} w-full`} onClick={() => void saveCloud()}>Save paper book</button>
-                  </div>
-                ) : null}
-                {!isPending && !user ? (
-                  <Link to="/login" className={`${ghost} mt-3 inline-flex w-full items-center justify-center`}>
-                    Save this book to an account
-                  </Link>
-                ) : null}
-                {desk.cloudNote ? <p className="mt-3 text-sm text-mute">{desk.cloudNote}</p> : null}
-              </Card>
-              <Card>
-                <Eyebrow>Data</Eyebrow>
-                <p className="mt-2 text-sm text-mute">{ASSUMPTIONS.prices}</p>
-                <p className="mt-2 text-sm text-mute">{ASSUMPTIONS.funding} {feed?.fundingRate != null ? `Latest proxy ${bps(feed.fundingRate)}.` : ""}</p>
-                <p className="mt-2 text-sm text-mute">{ASSUMPTIONS.fees}</p>
-                <button type="button" className={`${ghost} mt-4 w-full`} onClick={() => void refreshFeeds()}>Refresh feed</button>
-              </Card>
-              <Card>
-                {confirm === "reset" ? (
-                  <Confirm
-                    copy="Replace the paper book on this device with a fresh $10,000 book?"
-                    onYes={() => {
-                      resetBook();
-                      setConfirm(null);
-                    }}
-                    onNo={() => setConfirm(null)}
-                  />
-                ) : (
-                  <button type="button" className={`${danger} w-full`} onClick={() => setConfirm("reset")}>Reset paper book</button>
-                )}
-                {confirm === "peak" ? (
-                  <Confirm
-                    copy="Reset the peak and the day baseline to current paper equity? Scanning stays off."
-                    onYes={() => {
-                      resetPeak();
-                      setConfirm(null);
-                    }}
-                    onNo={() => setConfirm(null)}
-                  />
-                ) : (
-                  <button type="button" className={`${ghost} mt-2 w-full`} onClick={() => setConfirm("peak")}>Reset peak baseline</button>
-                )}
-              </Card>
-            </>
+            <SettingsBoard
+              user={user}
+              pending={isPending}
+              cloudNote={desk.cloudNote}
+              settings={desk.settings}
+              prefs={desk.prefs}
+              market={desk.selected}
+              version={version}
+              health={desk.health}
+              healthNote={desk.healthNote}
+              confirm={confirm === "reset" || confirm === "peak" || confirm === "emergency" ? confirm : null}
+              onMarket={selectMarket}
+              onSettings={patchSettings}
+              onPrefs={patchPrefs}
+              onSaveBook={() => void saveCloud()}
+              onSavePrefs={() => void savePrefsToAccount()}
+              onExport={() => {
+                const blob = new Blob([JSON.stringify(paperExport(desk.book), null, 2)], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "gods-paper-book.json";
+                link.click();
+                URL.revokeObjectURL(url);
+              }}
+              onRefresh={() => void refreshFeeds()}
+              onHealth={() => void checkHealth()}
+              onConfirm={setConfirm}
+              onReset={() => {
+                resetBook();
+                setConfirm(null);
+              }}
+              onPeak={() => {
+                resetPeak();
+                setConfirm(null);
+              }}
+              onEmergency={() => {
+                operatorEmergency();
+                setConfirm(null);
+              }}
+            />
           ) : null}
 
           {section === "release" ? (
@@ -715,6 +807,7 @@ export function Desk() {
                 <Eyebrow>Production acceptance</Eyebrow>
                 <p className="mt-2 font-mono text-3xl font-semibold tabular-nums">{counts.verified}/18</p>
                 <p className="text-sm text-mute">Verified means a check was reproduced against the real Jupiter path. None are.</p>
+                <p className="mt-2 break-all font-mono text-xs">{version?.commit ?? "Commit not injected in this process"}</p>
                 <button
                   type="button"
                   className={`${ghost} mt-4 w-full`}
@@ -834,8 +927,8 @@ function Controls({
   phase,
   sessionOn,
 }: {
-  confirm: "stop" | "reset" | "peak" | null;
-  setConfirm: (value: "stop" | "reset" | "peak" | null) => void;
+  confirm: "stop" | "reset" | "peak" | "closeAll" | "emergency" | null;
+  setConfirm: (value: "stop" | "reset" | "peak" | "closeAll" | "emergency" | null) => void;
   phase: string;
   sessionOn: boolean;
 }) {

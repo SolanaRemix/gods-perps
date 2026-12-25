@@ -57,7 +57,10 @@ test("non-.sql entries are dropped (readdir also yields the auth/ directory)", (
 });
 
 test("the auth schema ships outside the globbed directory", () => {
-  const migrationsDir = join(projectRoot(), "migrations");
+  const root = mkdtempSync(join(tmpdir(), "migrations-auth-layout-"));
+  const migrationsDir = join(root, "migrations");
+  mkdirSync(join(migrationsDir, "auth"), { recursive: true });
+  writeFileSync(join(migrationsDir, "auth", AUTH_MIGRATION), "create table auth_schema ();\n");
   assert.deepEqual(pendingMigrations(readdirSync(migrationsDir), []), []);
   assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));
 });
