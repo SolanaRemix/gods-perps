@@ -1,9 +1,14 @@
 import { type Book, type Feed, type Settings, runBacktest } from "./engine.ts";
 
 export function paperPerformance(book: Book, fromMs: number | null) {
-  const closes = book.journal.filter(
-    (event) => event.kind === "CLOSE" && typeof event.pnlUsd === "number" && (fromMs == null || event.ts >= fromMs),
-  );
+  const seen = new Set<string>();
+  const closes = book.journal.filter((event) => {
+    if (event.kind !== "CLOSE" || typeof event.pnlUsd !== "number") return false;
+    if (fromMs != null && event.ts < fromMs) return false;
+    if (seen.has(event.id)) return false;
+    seen.add(event.id);
+    return true;
+  });
   const wins = closes.filter((event) => (event.pnlUsd ?? 0) > 0);
   const losses = closes.filter((event) => (event.pnlUsd ?? 0) < 0);
   const gain = wins.reduce((sum, event) => sum + (event.pnlUsd ?? 0), 0);
@@ -25,7 +30,7 @@ export function paperPerformance(book: Book, fromMs: number | null) {
     feesBook: book.fees,
     fundingBook: book.fundingPaid,
     rangeNote:
-      "Win, loss, and profit factor use paper CLOSE records in the selected range. Fees and funding are book totals, not range totals. Unrealized PnL is marked on the open paper positions only.",
+      "Win, loss, and profit factor use unique paper CLOSE records in the selected calendar range. A zero result is neither a win nor a loss. Fees and funding are book totals, not range totals. Unrealized PnL is the open paper mark only.",
   };
 }
 
@@ -35,16 +40,18 @@ export function compareWindows(feed: Feed, settings: Settings) {
     return { ok: false as const, reason: "Need at least 120 candles before a holdout window is separated." };
   }
   const sampleBars = Math.max(90, Math.floor(count * 0.7));
-  const holdoutBars = Math.max(90, count - sampleBars);
+  if (count - sampleBars < 1) {
+    return { ok: false as const, reason: "The loaded window does not leave a bar after the sample cut." };
+  }
   const sample = runBacktest({ ...feed, candles: feed.candles.slice(0, sampleBars) }, settings);
-  const holdout = runBacktest({ ...feed, candles: feed.candles.slice(count - holdoutBars) }, settings);
+  const holdout = runBacktest(feed, settings, sampleBars);
   return {
     ok: true as const,
     sample,
     holdout,
     sampleBars,
-    holdoutBars,
-    note: "The holdout keeps warmup bars, so it can overlap the sample. Both walks use the paper rules on spot candles. Neither is a Jupiter fill or a forecast.",
+    holdoutBars: count - sampleBars,
+    note: "Holdout entries start after the sample cut. Earlier bars are indicator history, not a second trade on the sample. Neither window is a Jupiter fill or a forecast.",
   };
 }
 

@@ -5,6 +5,7 @@ import { pricesDisagree, liveExecutionDecision, resolveEnvironment } from "./pro
 import { publicBuildVersion } from "@/lib/build-version";
 import { classifyHealth } from "./health";
 import { clampPrefs } from "./prefs";
+import { cloudWriteDisposition, normalizeCloudPayload } from "./cloud-guard";
 
 type Spec = { market: MarketId; coinbase: string; kraken: string; okx: string };
 
@@ -214,17 +215,8 @@ export const interpretDesk = createServerFn({ method: "POST" })
 
 type CloudRow = { book: string; settings: string; journal: string; updated_at: string };
 
-function asPayload(input: { book: string; settings: string; journal: string }) {
-  if (!input || typeof input.book !== "string" || typeof input.settings !== "string" || typeof input.journal !== "string") {
-    throw new Error("Book payload rejected");
-  }
-  if (input.book.length > 120_000 || input.settings.length > 8_000 || input.journal.length > 120_000) {
-    throw new Error("Book payload is too large");
-  }
-  JSON.parse(input.book);
-  JSON.parse(input.settings);
-  JSON.parse(input.journal);
-  return input;
+function asPayload(input: { book: string; settings: string; journal: string; expectedUpdatedAt?: string | null }) {
+  return normalizeCloudPayload(input);
 }
 
 export const pushCloudBook = createServerFn({ method: "POST" })
@@ -233,11 +225,24 @@ export const pushCloudBook = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { getSql } = await import("@/lib/db");
     const sql = await getSql();
-    await sql`insert into gods_cloud (user_id, book, settings, journal, updated_at)
-      values (${context.userId}, ${data.book}, ${data.settings}, ${data.journal}, now())
-      on conflict (user_id) do update
-      set book = excluded.book, settings = excluded.settings, journal = excluded.journal, updated_at = now()`;
-    return { ok: true as const };
+    const existing = await sql<{ updated_at: string }>`select updated_at::text as updated_at from gods_cloud where user_id = ${context.userId}`;
+    const current = existing[0]?.updated_at ?? null;
+    const disposition = cloudWriteDisposition(current, data.expectedUpdatedAt);
+    if (disposition === "stale") return { ok: false as const, error: "STALE" as const, settings: data.settings };
+    if (disposition === "insert") {
+      const inserted = await sql<{ updated_at: string }>`insert into gods_cloud (user_id, book, settings, journal, updated_at)
+        values (${context.userId}, ${data.book}, ${data.settings}, ${data.journal}, now())
+        on conflict (user_id) do nothing
+        returning updated_at::text as updated_at`;
+      if (!inserted[0]) return { ok: false as const, error: "STALE" as const, settings: data.settings };
+      return { ok: true as const, settings: data.settings, updatedAt: inserted[0].updated_at };
+    }
+    const updated = await sql<{ updated_at: string }>`update gods_cloud
+      set book = ${data.book}, settings = ${data.settings}, journal = ${data.journal}, updated_at = now()
+      where user_id = ${context.userId} and updated_at::text = ${data.expectedUpdatedAt}
+      returning updated_at::text as updated_at`;
+    if (!updated[0]) return { ok: false as const, error: "STALE" as const, settings: data.settings };
+    return { ok: true as const, settings: data.settings, updatedAt: updated[0].updated_at };
   });
 
 export const pullCloudBook = createServerFn({ method: "POST" })
@@ -305,7 +310,7 @@ export const saveDeskPrefs = createServerFn({ method: "POST" })
       values (${id}, ${context.userId}, ${"desk-prefs"}, ${limits})
       on conflict (id) do update set limits = excluded.limits, name = excluded.name`;
     await sql`insert into gods_audit_events (id, user_id, environment, kind, detail)
-      values (${`prefs-${id}-${Date.now()}`}, ${context.userId}, ${"PAPER"}, ${"PREFS_SAVED"}, ${limits})`;
+      values (${`prefs-${context.userId.slice(0, 24)}-${crypto.randomUUID()}`}, ${context.userId}, ${"PAPER"}, ${"PREFS_SAVED"}, ${limits})`;
     return { ok: true as const, prefs: data };
   });
 

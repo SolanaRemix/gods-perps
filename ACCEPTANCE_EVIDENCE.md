@@ -29,6 +29,20 @@ That app count includes the paper probes, production gate, Better Auth 1.7 sessi
 - `npm audit --omit=dev --json` exited 0. Metadata total 0.
 - `node -p "require('better-auth/package.json').version"` printed `1.7.32` after `npm ci`.
 
+## Phase 2 audit, 2026-12-25
+
+Starting commit under review: `308ef54a503dc570c76e42b427bffb168add3bc1`.
+
+Defect found: `pushCloudBook` stored the client settings JSON without `clampSettings`. A direct payload could save leverage above the Balanced ceiling.
+
+Fix: `normalizeCloudPayload` clamps settings, removes secret-like keys, and forces paper intents to an unsigned simulated status. A cloud write whose revision does not match is `stale` and does not replace the row. `src/lib/gods/audit.test.ts` covers that payload, a duplicate close id, a stale mark, emergency refusal, and a signer-ready live request that still returns `allow: false`.
+
+Public deployment was checked again and is unchanged. `GET https://gods-perps.grok.me/api/version` returned HTTP 404. See DEPLOYMENT_PROVENANCE.md.
+
+`npm test` after the fix: scaffold 196 pass, app suite 78 pass, 0 fail. `npx tsc --noEmit` and ESLint on the changed files exited 0. `npm run build` exited 0. `npm audit --omit=dev` reported zero vulnerabilities. The SQL stale update itself was not executed against Postgres in this pass. The disposition function was.
+
+Local preview: 390×844 reported no horizontal overflow. A 768×1024 pass opened Settings and showed the risk ceilings and emergency stop. Desktop navigation was already listed by the earlier smoke. These are preview checks, not deployment proof.
+
 ## Desk activation, 2026-12-25
 
 `npm test` exited 0. Scaffold: 196 pass, 0 fail. App suite: 71 pass, 0 fail, including `src/lib/gods/desk-ops.test.ts`.

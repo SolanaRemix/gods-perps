@@ -8,7 +8,10 @@ Status: partial. Not a completed review.
 - No RPC URL or signing secret is shipped to the browser by this change.
 - Cross-tenant tests for the new tables are not written. Queries use the verified user id, not a client id.
 - The published perpetuals program is upgradeable. Its upgrade authority was not read. An executable account is not an authorization to trade.
-- `GET /api/version` returns only a git SHA and a ref that match a strict pattern. It does not read other environment variables.
+- `pushCloudBook` clamps risk settings on the server, drops secret-like fields, forces paper intents, and rejects a write when the stored revision does not match. The UI ceiling is not the only check.
+- Preference audit ids use a random suffix. The saved preference JSON is the clamped timezone and close-confirmation flag, not a password or key.
+- `readDeskHealth` returns database reachability, one Jupiter HTTP status, and a worker state that stays BLOCKED. It does not return credentials or change the trading mode.
+
 
 ## GHSA-44jh-23m7-hpcf
 

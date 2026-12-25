@@ -1249,7 +1249,7 @@ export type BacktestResult = {
   note: string;
 };
 
-export function runBacktest(feed: Feed, settings: Settings): BacktestResult {
+export function runBacktest(feed: Feed, settings: Settings, entryFromIndex = 80): BacktestResult {
   const candles = feed.candles;
   if (candles.length < 90) {
     return {
@@ -1284,7 +1284,7 @@ export function runBacktest(feed: Feed, settings: Settings): BacktestResult {
       settings,
       feeds: [sample],
       now,
-      allowEntries: true,
+      allowEntries: i >= entryFromIndex,
     });
     book = stepped.book;
     phase = stepped.phase === "EMERGENCY" ? "EMERGENCY" : "SCANNING";
@@ -1313,7 +1313,10 @@ export function runBacktest(feed: Feed, settings: Settings): BacktestResult {
     funding: round2(book.fundingPaid),
     maxDrawdownPct: Math.round(maxDd * 10) / 10,
     endEquity: round2(equityOf(book, { [feed.market]: last.c })),
-    note: "In-sample walk of this loaded 15-minute window with the same rules as the desk. Not out-of-sample. Not Jupiter fills. Not evidence of profit.",
+    note:
+      entryFromIndex > 80
+        ? "Entries in this walk start after the earlier window. Bars before that are indicator history only. Not Jupiter fills and not evidence of profit."
+        : "In-sample walk of this loaded 15-minute window with the same rules as the desk. Not out-of-sample. Not Jupiter fills. Not evidence of profit.",
   };
 }
 

@@ -20,6 +20,7 @@ const suites = [
       "src/lib/gods/engine.test.ts",
       "src/lib/gods/production.test.ts",
       "src/lib/gods/desk-ops.test.ts",
+      "src/lib/gods/audit.test.ts",
     ],
   },
 ];

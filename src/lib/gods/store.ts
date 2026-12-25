@@ -91,6 +91,7 @@ const serverState: DeskState = initial();
 const listeners = new Set<() => void>();
 let cloudOn = false;
 let pullStarted = false;
+let cloudRevision: string | null = null;
 
 function emit() {
   for (const listener of listeners) listener();
@@ -186,10 +187,20 @@ export function setCloudEnabled(on: boolean) {
   if (on) void maybePull();
 }
 
+async function rememberRevision() {
+  try {
+    const row = await pullCloudBook();
+    if (row.ok && !row.empty) cloudRevision = row.updatedAt;
+  } catch {
+    // Keep the revision from the last successful read.
+  }
+}
+
 async function maybePull() {
   if (!cloudOn || pullStarted || !state.hydrated) return;
   pullStarted = true;
   if (state.book.journal.length > 0 || state.book.positions.length > 0) {
+    await rememberRevision();
     await pullPrefs();
     return;
   }
@@ -220,6 +231,7 @@ async function maybePull() {
       cloudNote: "Loaded the saved paper book. Scanning stays off.",
       banner: "Account book loaded. Nothing is armed.",
     });
+    cloudRevision = row.updatedAt;
   } catch {
     commit({ ...state, cloudNote: "Account book could not be loaded." }, false);
   }
@@ -316,14 +328,24 @@ export async function saveCloud() {
     return;
   }
   try {
-    await pushCloudBook({
+    const saved = await pushCloudBook({
       data: {
         book: JSON.stringify({ ...state.book, journal: [] }),
         settings: JSON.stringify(state.settings),
         journal: JSON.stringify(state.book.journal.slice(-200)),
+        expectedUpdatedAt: cloudRevision,
       },
     });
-    commit({ ...state, cloudNote: "Paper book saved to the account. This does not start a cloud worker." });
+    if (!saved.ok) {
+      commit({ ...state, cloudNote: "Account save was rejected because another save is newer. Reload the account book before writing again." });
+      return;
+    }
+    cloudRevision = saved.updatedAt;
+    commit({
+      ...state,
+      settings: clampSettings(JSON.parse(saved.settings)),
+      cloudNote: "Paper book saved. Risk ceilings were clamped on the server and read back.",
+    });
   } catch {
     commit({ ...state, cloudNote: "Account save failed. The book is still on this device." });
   }

@@ -37,7 +37,7 @@ import {
 import { money, px, signedPct, tone } from "@/lib/gods/format";
 import { JUPITER_STATUS } from "@/lib/gods/production";
 import { compareWindows, paperExport, paperPerformance } from "@/lib/gods/desk-ops";
-import { formatDeskTime } from "@/lib/gods/prefs";
+import { formatDeskTime, rangeStartInZone } from "@/lib/gods/prefs";
 import {
   acknowledgeEmergency,
   acceptanceSummary,
@@ -166,7 +166,7 @@ export function Desk() {
     return mark ? sum + pricePnl(position, mark) - position.fundingUsd : sum;
   }, 0);
   const counts = acceptanceSummary();
-  const fromMs = range === "all" ? null : Date.now() - Number(range) * 86_400_000;
+  const fromMs = range === "all" ? null : rangeStartInZone(Date.now(), Number(range), desk.prefs.timezone);
   const stats = paperPerformance(desk.book, fromMs);
   const feed = desk.feeds.find((item) => item.market === desk.selected) ?? desk.feeds[0];
   const decision = desk.decisions.find((item) => item.market === desk.selected) ?? desk.decisions[0];
