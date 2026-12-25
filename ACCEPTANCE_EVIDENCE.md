@@ -29,9 +29,27 @@ That app count includes the paper probes, production gate, Better Auth 1.7 sessi
 - `npm audit --omit=dev --json` exited 0. Metadata total 0.
 - `node -p "require('better-auth/package.json').version"` printed `1.7.32` after `npm ci`.
 
-## Deployment
+## Deployment recovery, 2026-12-25
 
-`curl -sSI` is not repeated here. `GET https://gods-perps.grok.me/api/version` on 2026-12-24 returned HTTP 404. The HTML title is still `GODS Jupiter Perps` and the stylesheet is `/assets/styles-CilBx8FK.css`. This workspace's later build assets are not that file. No git SHA was returned. This pass did not deploy.
+Required commit: `e5c824e7e2bc59fab79194db7f2a3366a486656e`. It is the PR head that was requested. This note is a later documentation commit and is not that deployment.
+
+Inspection, no secrets printed:
+
+- `vercel whoami` failed: no credentials. `~/.local/share/com.vercel.cli/config.json` contains telemetry only.
+- The repository has no `.vercel/project.json`. `vercel.json` sets only `installCommand`.
+- GitHub deployments for `SolanaRemix/gods-perps`: 0. Default branch is `main`. PR #2 was not merged.
+- The only visible GitHub App installation is `grok-by-xai`. Repository webhooks returned 403 to this token.
+- No second Vercel project was created. No deploy command was sent.
+
+Public check at 2026-12-25 01:46 UTC:
+
+- `GET https://gods-perps.grok.me/api/version` returned HTTP 404.
+- The 404 HTML title is `GODS Jupiter Perps`.
+- Assets named in that HTML: `/assets/styles-CilBx8FK.css` and `/assets/index-B_e_tyy5.js`.
+- Response headers include `x-vercel-id` and `x-vercel-cache: MISS`. That proves a Vercel response, not which project or commit.
+- Local preview `GET /api/version` returned `{"commit":null,"ref":null}` because this process is not a Vercel Git build. That is not production evidence.
+
+Status remains BLOCKED. Deployment is not VERIFIED.
 
 `GET /api/version` in this repo returns `{ commit, ref }` from `VERCEL_GIT_COMMIT_SHA` and `VERCEL_GIT_COMMIT_REF` only when those values match a SHA or a simple ref. Other environment variables are not copied into the response.
 

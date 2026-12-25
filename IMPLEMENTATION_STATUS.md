@@ -21,7 +21,7 @@ PR head under review before this pass: `c70bdf625f62a0e94ec3f5f32df561a24cc41be5
 | Production tables | IMPLEMENTED | `migrations/0003_gods_production.sql`. These rows are not positions. |
 | Better Auth advisory | TESTED | `better-auth@1.7.32` installed. `npm audit --omit=dev` reported zero vulnerabilities. Local schema, session, and rate-limit test passed. Broker OAuth was not executed. |
 | Build provenance | IMPLEMENTED | `GET /api/version` returns `VERCEL_GIT_COMMIT_SHA` only when it is a hex SHA. The live URL does not serve this route yet. |
-| Deployed commit | BLOCKED | `https://gods-perps.grok.me/api/version` returned 404 on 2026-12-24. This change was not deployed. |
+| Deployed commit | BLOCKED | No Vercel credentials, project link, or GitHub deployment exists. `GET https://gods-perps.grok.me/api/version` returned 404 on 2026-12-25. The page still serves `index-B_e_tyy5.js` and `styles-CilBx8FK.css`, not `e5c824e`. |
 | Stable v1.0.0 | BLOCKED | Live execution, signer, worker, and deployed-commit gates are open. No stable tag is cut. |
 
 Nothing in this table is VERIFIED against a Jupiter position account.
