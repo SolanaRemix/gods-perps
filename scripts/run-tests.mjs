@@ -19,6 +19,7 @@ const suites = [
       "src/lib/preview-path-prefix.test.ts",
       "src/lib/gods/engine.test.ts",
       "src/lib/gods/production.test.ts",
+      "src/lib/gods/desk-ops.test.ts",
     ],
   },
 ];

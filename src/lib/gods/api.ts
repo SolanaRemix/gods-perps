@@ -2,6 +2,9 @@ import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import type { Candle, Feed, MarketId } from "./engine";
 import { pricesDisagree, liveExecutionDecision, resolveEnvironment } from "./production";
+import { publicBuildVersion } from "@/lib/build-version";
+import { classifyHealth } from "./health";
+import { clampPrefs } from "./prefs";
 
 type Spec = { market: MarketId; coinbase: string; kraken: string; okx: string };
 
@@ -284,3 +287,81 @@ export const refuseLiveTrade = createServerFn({ method: "POST" })
       reasons: decision.reasons,
     };
   });
+
+export const saveDeskPrefs = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: unknown) => {
+    const prefs = clampPrefs(input);
+    const limits = JSON.stringify(prefs);
+    if (limits.length > 500) throw new Error("Preferences rejected");
+    return prefs;
+  })
+  .handler(async ({ data, context }) => {
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    const id = `prefs-${context.userId}`.slice(0, 160);
+    const limits = JSON.stringify(data);
+    await sql`insert into gods_trading_profiles (id, user_id, name, limits)
+      values (${id}, ${context.userId}, ${"desk-prefs"}, ${limits})
+      on conflict (id) do update set limits = excluded.limits, name = excluded.name`;
+    await sql`insert into gods_audit_events (id, user_id, environment, kind, detail)
+      values (${`prefs-${id}-${Date.now()}`}, ${context.userId}, ${"PAPER"}, ${"PREFS_SAVED"}, ${limits})`;
+    return { ok: true as const, prefs: data };
+  });
+
+export const loadDeskPrefs = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    const id = `prefs-${context.userId}`.slice(0, 160);
+    const rows = await sql<{ limits: string }>`select limits from gods_trading_profiles where id = ${id} and user_id = ${context.userId}`;
+    if (!rows[0]) return { ok: true as const, empty: true as const };
+    return { ok: true as const, empty: false as const, prefs: clampPrefs(JSON.parse(rows[0].limits)) };
+  });
+
+export const readDeskHealth = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    let dbOk = false;
+    let workerRows = 0;
+    try {
+      await sql`select 1 as ok`;
+      dbOk = true;
+    } catch {
+      dbOk = false;
+    }
+    if (dbOk) {
+      try {
+        const beats = await sql<{ n: number }>`select count(*)::int as n from gods_worker_heartbeats`;
+        workerRows = Number(beats[0]?.n ?? 0);
+      } catch {
+        workerRows = 0;
+      }
+    }
+    let jupiterHttp: number | null = null;
+    try {
+      const res = await fetch("https://perps-api.jup.ag/v2/jlp-info", {
+        signal: AbortSignal.timeout(6000),
+        headers: { accept: "application/json" },
+      });
+      jupiterHttp = res.status;
+    } catch {
+      jupiterHttp = null;
+    }
+    const version = publicBuildVersion(process.env);
+    return {
+      ok: true as const,
+      health: classifyHealth({
+        dbOk,
+        jupiterHttp,
+        workerRows,
+        commit: version.commit,
+        ref: version.ref,
+        signedIn: Boolean(context.userId),
+      }),
+    };
+  });
+

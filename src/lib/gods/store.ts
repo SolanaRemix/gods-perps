@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { interpretDesk, loadMarkets, pullCloudBook, pushCloudBook, refuseLiveTrade } from "./api";
+import { interpretDesk, loadMarkets, pullCloudBook, pushCloudBook, refuseLiveTrade, loadDeskPrefs, saveDeskPrefs, readDeskHealth } from "./api";
 import {
   ACCEPTANCE,
   SESSION_MS,
@@ -29,6 +29,8 @@ import {
   type BacktestResult,
   type PaperSession,
 } from "./engine";
+import { clampPrefs, DEFAULT_PREFS, type DeskPrefs } from "./prefs";
+import type { HealthReport } from "./health";
 
 const KEY = "gods-perps-book-v1";
 
@@ -42,6 +44,7 @@ type Persisted = {
   probes: { at: number; passed: number; total: number } | null;
   selected: MarketId;
   session: PaperSession | null;
+  prefs: DeskPrefs;
 };
 
 export type DeskState = Persisted & {
@@ -55,6 +58,8 @@ export type DeskState = Persisted & {
   cloudNote: string | null;
   backtest: BacktestResult | null;
   hydrated: boolean;
+  health: HealthReport | null;
+  healthNote: string | null;
 };
 
 function initial(): DeskState {
@@ -72,9 +77,12 @@ function initial(): DeskState {
     banner: null,
     owner: null,
     session: null,
+    prefs: DEFAULT_PREFS,
     cloudNote: null,
     backtest: null,
     hydrated: false,
+    health: null,
+    healthNote: null,
   };
 }
 
@@ -98,6 +106,7 @@ function persist() {
     probes: state.probes,
     selected: state.selected,
     session: state.session,
+    prefs: state.prefs,
   };
   localStorage.setItem(KEY, JSON.stringify(payload));
 }
@@ -152,6 +161,7 @@ export function hydrate() {
           probes: parsed.probes ?? null,
           selected: parsed.selected === "BTC" || parsed.selected === "ETH" ? parsed.selected : "SOL",
           session: isSession(parsed.session) ? parsed.session : null,
+          prefs: clampPrefs(parsed.prefs),
           banner,
         };
       }
@@ -179,14 +189,23 @@ export function setCloudEnabled(on: boolean) {
 async function maybePull() {
   if (!cloudOn || pullStarted || !state.hydrated) return;
   pullStarted = true;
-  if (state.book.journal.length > 0 || state.book.positions.length > 0) return;
+  if (state.book.journal.length > 0 || state.book.positions.length > 0) {
+    await pullPrefs();
+    return;
+  }
   try {
     const row = await pullCloudBook();
-    if (!row.ok || row.empty) return;
+    if (!row.ok || row.empty) {
+      await pullPrefs();
+      return;
+    }
     const book = JSON.parse(row.book) as Book;
     const journalRaw = JSON.parse(row.journal) as JournalEvent[];
     const settings = clampSettings(JSON.parse(row.settings) as Settings);
-    if (!isBook(book)) return;
+    if (!isBook(book)) {
+      await pullPrefs();
+      return;
+    }
     const journal = Array.isArray(journalRaw) ? journalRaw : book.journal;
     commit({
       ...state,
@@ -204,6 +223,91 @@ async function maybePull() {
   } catch {
     commit({ ...state, cloudNote: "Account book could not be loaded." }, false);
   }
+  await pullPrefs();
+}
+
+export function patchPrefs(patch: Partial<DeskPrefs>) {
+  const prefs = clampPrefs({ ...state.prefs, ...patch });
+  commit({
+    ...state,
+    prefs,
+    book: append(state.book, {
+      ts: Date.now(),
+      kind: "SYSTEM",
+      market: "BOOK",
+      title: "Desk preference saved",
+      detail: `Close confirmation ${prefs.confirmClose ? "on" : "off"}. Time zone ${prefs.timezone}. Stored on this device.`,
+    }),
+  });
+}
+
+export async function savePrefsToAccount() {
+  if (!cloudOn) {
+    commit({ ...state, cloudNote: "Sign in to save preferences to the account. They are already stored on this device." });
+    return;
+  }
+  try {
+    const saved = await saveDeskPrefs({ data: state.prefs });
+    commit({
+      ...state,
+      prefs: clampPrefs(saved.prefs),
+      cloudNote: "Preferences saved to the account and read back.",
+    });
+  } catch {
+    commit({ ...state, cloudNote: "Preference save failed. This device copy is unchanged." });
+  }
+}
+
+async function pullPrefs() {
+  if (!cloudOn) return;
+  try {
+    const row = await loadDeskPrefs();
+    if (!row.ok || row.empty) return;
+    commit({ ...state, prefs: clampPrefs(row.prefs) });
+  } catch {
+    commit({ ...state, cloudNote: "Account preferences could not be loaded. This device copy is still in use." }, false);
+  }
+}
+
+export async function checkHealth() {
+  if (!cloudOn) {
+    commit({ ...state, healthNote: "Sign in to run the account health check. Market data can still refresh." });
+    return;
+  }
+  try {
+    const row = await readDeskHealth();
+    commit({ ...state, health: row.health, healthNote: "Health check finished. It did not place an order." });
+  } catch {
+    commit({ ...state, health: null, healthNote: "Health check failed." });
+  }
+}
+
+export function closeAllPaper() {
+  const now = Date.now();
+  const book = flattenAll(state.book, state.feeds, now, "Close all paper");
+  commit({
+    ...state,
+    book,
+    phase: state.phase === "EMERGENCY" ? "EMERGENCY" : book.positions.length ? state.phase : state.phase === "MONITORING" ? "SCANNING" : state.phase,
+    banner: "Close-all ran against paper marks. Positions with a stale mark were left open.",
+  });
+}
+
+export function operatorEmergency() {
+  const now = Date.now();
+  const book = flattenAll(state.book, state.feeds, now, "Emergency flatten");
+  commit({
+    ...state,
+    book: append(book, {
+      ts: now,
+      kind: "RISK",
+      market: "BOOK",
+      title: "Emergency stop",
+      detail: "New paper entries are blocked. This does not close a live Jupiter position, because this build cannot open one.",
+    }),
+    phase: "EMERGENCY",
+    banner: "Emergency stop is on. New paper entries are blocked. This cannot protect a live position.",
+  });
 }
 
 export async function saveCloud() {

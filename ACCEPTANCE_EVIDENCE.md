@@ -29,6 +29,16 @@ That app count includes the paper probes, production gate, Better Auth 1.7 sessi
 - `npm audit --omit=dev --json` exited 0. Metadata total 0.
 - `node -p "require('better-auth/package.json').version"` printed `1.7.32` after `npm ci`.
 
+## Desk activation, 2026-12-25
+
+`npm test` exited 0. Scaffold: 196 pass, 0 fail. App suite: 71 pass, 0 fail, including `src/lib/gods/desk-ops.test.ts`.
+
+`npx tsc --noEmit` exited 0. ESLint on the changed desk files exited 0. `npm run build` exited 0. `npm audit --omit=dev` reported zero vulnerabilities.
+
+`node scripts/browser-smoke.mjs` against the local preview returned 200 for desktop and mobile, no console errors, and no horizontal overflow. A follow-up click opened Settings and showed the market selector, close confirmation, and risk sliders. That is local preview evidence, not a production deployment.
+
+These results do not verify a public deployment. Deployment remains BLOCKED. See DEPLOYMENT_PROVENANCE.md.
+
 ## Deployment recovery, 2026-12-25
 
 Required commit: `e5c824e7e2bc59fab79194db7f2a3366a486656e`. It is the PR head that was requested. This note is a later documentation commit and is not that deployment.
